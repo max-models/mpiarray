@@ -45,6 +45,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `DistributedArray.use_storage(storage)`: moves an array's storage, halos included, into a
+  given array (e.g. a view into one buffer holding many arrays) and keeps it there; its halo
+  exchanges are made anew.
 - `mpa.IndexPlan`: moves elements between flat arrays on the ranks of a communicator, one row
   per element (source rank, array and flat index; target rank, array and flat index), by a
   gather, one `Alltoallv` and a scatter (`mode="set"` or `"add"`). Built without exchanging the

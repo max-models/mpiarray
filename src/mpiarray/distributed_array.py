@@ -471,6 +471,34 @@ class DistributedArray:
         """This rank's storage: the block and its halo cells (writable)."""
         return self._data
 
+    def use_storage(self, storage: Array) -> None:
+        """Move this rank's storage, halos included, into ``storage`` and keep it there.
+
+        The values are copied into ``storage``, which the array then uses
+        instead of its own: e.g. a view into one larger buffer that holds the
+        storage of many arrays, for operations on all of them at once. Views of
+        the old storage (``local``, ``local_with_halos``) no longer follow the
+        array. Not collective.
+
+        Args:
+            storage: An array of the storage shape and dtype, on the same device.
+
+        Raises:
+            ValueError: If the shape or the dtype differ.
+        """
+        if tuple(storage.shape) != tuple(self._data.shape):
+            raise ValueError(
+                f"storage shape {tuple(storage.shape)} does not match the array's "
+                f"storage shape {tuple(self._data.shape)}",
+            )
+        if storage.dtype != self._data.dtype:
+            raise ValueError(
+                f"storage dtype {storage.dtype} does not match the array's {self._data.dtype}",
+            )
+        storage[...] = self._data
+        self._data = storage
+        self._halo_buffers.clear()  # their MPI requests point into the old storage
+
     def _with_same_unit(self, result: Self) -> Self:
         """Copy this array's unit (set by `set_units`) onto ``result``; returns it.
 
