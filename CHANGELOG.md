@@ -45,6 +45,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `mpa.IndexPlan`: moves elements between flat arrays on the ranks of a communicator, one row
+  per element (source rank, array and flat index; target rank, array and flat index), by a
+  gather, one `Alltoallv` and a scatter (`mode="set"` or `"add"`). Built without exchanging the
+  rows (one `alltoall` of counts checks that the ranks agree); the arrays are given to `execute`,
+  so one plan serves every field of the same layout. For schedules computed as index arrays,
+  such as the halos of an adaptive mesh stored in one flat array per rank.
 - `mpa.compute_halos()`, a context in which elementwise operations compute the halo cells too:
   results are the operation applied to the inputs' halo cells, so arrays whose halos were up to
   date stay up to date without another `update_halos`, and in-place operations go over the whole

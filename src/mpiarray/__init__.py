@@ -41,6 +41,7 @@ from mpiarray.creation import (
     zeros_like,
 )
 from mpiarray.distributed_array import DistributedArray, HaloUpdate, compute_halos
+from mpiarray.index_plan import IndexPlan
 from mpiarray.io import load, load_hdf5, save, save_hdf5
 from mpiarray.layout import Layout, block_numbering, chunk_bounds, process_grid
 
@@ -134,6 +135,7 @@ __all__ = [
     "CopyPlan",
     "DistributedArray",
     "HaloUpdate",
+    "IndexPlan",
     "Layout",
     "StencilOperator",
     "__version__",

@@ -19,6 +19,7 @@ src/mpiarray/
   creation.py           zeros/ones/full/empty(_like), array, asarray, arange, linspace, fromfunction, from_local
   _exchange.py          exchange_boxes: the one Alltoallv behind redistribute, axis reductions, selections
   copy.py               CopyPlan / copy_boxes: copy boxes between arrays on different sub-communicators
+  index_plan.py         IndexPlan: move elements between flat per-rank arrays by (rank, array, index) rows
   points.py             migrate: send rows of arrays (particles, records) to destination ranks
   io.py                 save/load (.npy via MPI-IO), save_hdf5/load_hdf5 (h5py)
   sparse.py             StencilOperator: fixed-pattern stencil operator, apply() and to_petsc_mat()
@@ -48,6 +49,7 @@ rules/                  GitHub ruleset JSON for the devel and main branches
 | creation functions | `creation.py` | `zeros`, `ones`, `full`, `empty`, `*_like`, `arange`, `linspace`, `fromfunction` compute only the local block; `array`/`asarray` take the same global data on every rank; `from_local` stacks per-rank pieces. All take `split`, `halo`, `periodic`, `comm`, `process_grid`, `bounds` or `layout` (built by `_make_layout`). |
 | `exchange_boxes` | `_exchange.py` | Every rank holds one box of global indices; each gets the parts that fall in its block of a target layout. One `Alltoallv`. |
 | `CopyPlan`, `copy_boxes` | `copy.py` | Plan built once (one allgather) from `(source, source_box, target, target_box)` tuples whose arrays may live on different sub-communicators of one parent; `execute()` is one `Alltoallv`. Target boxes may reach into halos at walls. |
+| `IndexPlan` | `index_plan.py` | Rows of (source rank, array, flat index) -> (target rank, array, flat index); every rank keeps its rows, one `alltoall` of counts; `execute(sources, targets)` is a gather, one `Alltoallv`, a scatter (`set` or `add`). |
 | `migrate` | `points.py` | `migrate(destinations, *arrays, comm=)`: row i of every array goes to rank `destinations[i]`; raw buffers, one `Alltoallv` per array; received rows ordered by source rank. |
 | `save`, `load`, `save_hdf5`, `load_hdf5` | `io.py` | `.npy` with every rank writing/reading its block through `MPI.File` subarray views; HDF5 parallel with MPI-enabled h5py, else gathered on rank 0. |
 | `StencilOperator` | `sparse.py` | Offsets + coefficients (scalar or local-shape array per offset), optional per-row `overrides`; `apply(u)` (halo update + shifted sums), `to_petsc_mat()`, `+`, `-`, scalar `*`. |
