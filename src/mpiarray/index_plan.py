@@ -1,0 +1,305 @@
+"""Move elements between flat arrays on the ranks of a communicator, by index.
+
+An `IndexPlan` is a list of rows, one per element: the rank, the array and the
+flat index it is read from, and the rank, the array and the flat index it is
+written to. The arrays are plain arrays of one rank (NumPy, or CuPy with
+cunumpy's GPU backend), given to `IndexPlan.execute` and read through their
+flat C-order view; a plan is a fixed pattern of indices, so one plan serves
+every set of arrays of the same sizes (several fields of one mesh).
+
+::
+
+    plan = mpa.IndexPlan(
+        source_rank, source_array, source_index,  # one entry per element
+        target_rank, target_array, target_index,
+    )
+    plan.execute([data], [data])  # every step: gather, one Alltoallv, scatter
+
+This is the transport of schedules computed as index arrays (the halos and
+restriction of an adaptive mesh, with every patch's cells at an offset in one
+flat array per rank); `CopyPlan` copies boxes between `DistributedArray`
+objects instead.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+import cunumpy as xp
+import numpy as np
+import scope_profiler as sp
+
+from mpiarray._mpi import check_collective, default_comm
+from mpiarray._profiling import PROFILE_TAGS
+
+_MODES = ("set", "add")
+
+
+def _rows(name: str, value: Any, size: int | None) -> np.ndarray:
+    """One column of the rows as a flat int64 NumPy array of ``size`` entries."""
+    column = np.asarray(xp.to_numpy(value)).astype(np.int64, copy=False).reshape(-1)
+    if size is not None and column.size != size:
+        raise ValueError(f"{name} has {column.size} entries, expected {size}")
+    return column
+
+
+def _grouped(array: np.ndarray, *columns: np.ndarray) -> list[tuple]:
+    """``(array number, *columns of its rows)`` per array, as device arrays."""
+    groups = []
+    if array.size == 0:
+        return groups
+    order = np.argsort(array, kind="stable")
+    numbers, starts = np.unique(array[order], return_index=True)
+    ends = np.append(starts[1:], order.size)
+    for number, start, end in zip(numbers.tolist(), starts, ends, strict=True):
+        chosen = order[start:end]
+        groups.append(
+            (
+                number,
+                *(xp.asarray(column[chosen].astype(np.intp)) for column in columns),
+            )
+        )
+    return groups
+
+
+class _Side:
+    """The rows of one rank on one side (sending or receiving), grouped by array.
+
+    The buffer holds the elements for (or from) rank 0, then rank 1, ...; in
+    the order of the rows for each rank. ``groups`` is a list of
+    ``(array number, flat indices, buffer places)``.
+    """
+
+    def __init__(
+        self, other: np.ndarray, array: np.ndarray, index: np.ndarray, size: int
+    ) -> None:
+        order = np.argsort(other, kind="stable")
+        self.counts = np.bincount(other, minlength=size).astype(np.int64)
+        self.offsets = np.concatenate(([0], np.cumsum(self.counts)[:-1]))
+        place = np.empty(other.size, dtype=np.int64)
+        place[order] = np.arange(other.size, dtype=np.int64)
+        self.groups = _grouped(array, index, place)
+
+
+def _pairs(
+    source_array: np.ndarray,
+    target_array: np.ndarray,
+    source_index: np.ndarray,
+    target_index: np.ndarray,
+) -> list[tuple]:
+    """The copies within a rank: ``(source, target, source indices, target indices)`` per pair of arrays."""
+    if source_array.size == 0:
+        return []
+    key = source_array * (int(target_array.max()) + 1) + target_array
+    order = np.argsort(key, kind="stable")
+    _, starts = np.unique(key[order], return_index=True)
+    pairs = []
+    for chosen in np.split(order, starts[1:]):
+        pairs.append(
+            (
+                int(source_array[chosen[0]]),
+                int(target_array[chosen[0]]),
+                xp.asarray(source_index[chosen].astype(np.intp)),
+                xp.asarray(target_index[chosen].astype(np.intp)),
+            )
+        )
+    return pairs
+
+
+def _flat(array: Any, kind: str, number: int) -> Any:
+    """The flat C-order view of an array of `IndexPlan.execute`."""
+    if not array.flags.c_contiguous:
+        raise ValueError(f"{kind} array {number} is not C-contiguous")
+    return array.reshape(-1)
+
+
+class IndexPlan:
+    """Move elements between flat arrays on the ranks of ``comm``, by index, again and again.
+
+    Every row is one element: it is read from the flat index ``source_index``
+    of the array ``source_array`` on the rank ``source_rank`` and written to
+    the flat index ``target_index`` of the array ``target_array`` on the rank
+    ``target_rank``. The arrays are numbered per rank: ``source_array`` numbers
+    the list of sources a rank passes to `execute`, ``target_array`` the list
+    of targets. A row whose ranks are equal is a copy within the rank.
+
+    Collective over ``comm`` (default: ``MPI.COMM_WORLD``). Every rank passes
+    the rows it takes part in, or more (all rows, as when every rank computes
+    the whole pattern): a rank keeps the rows it sends or receives. The rows
+    between two ranks must be in the same order on both; with all rows on
+    every rank they are. Nothing is sent to build the plan except one
+    ``alltoall`` of the counts, which checks that the ranks agree.
+
+    In ``mode="set"`` an element is written once (a target index appears in one
+    row); in ``mode="add"`` the values of the rows with the same target are
+    added to it (``np.add.at``), as for sums into shared cells. Every source is
+    read before any target is written, so a plan may write into the array it
+    reads from.
+
+    Args:
+        source_rank: The rank of every row's source.
+        source_array: The number of the source array, on its rank.
+        source_index: The flat index in that array.
+        target_rank: The rank of every row's target.
+        target_array: The number of the target array, on its rank.
+        target_index: The flat index in that array.
+        mode: ``"set"`` or ``"add"``.
+        comm: The communicator of the ranks.
+
+    Raises:
+        ValueError: If the columns differ in length, a rank is outside
+            ``comm``, an index or array number is negative, the mode is
+            unknown, or (on every rank) two ranks disagree on the rows between
+            them.
+    """
+
+    def __init__(
+        self,
+        source_rank: Any,
+        source_array: Any,
+        source_index: Any,
+        target_rank: Any,
+        target_array: Any,
+        target_index: Any,
+        *,
+        mode: str = "set",
+        comm: Any = None,
+    ) -> None:
+        """Keep this rank's rows; collective (one ``alltoall`` of counts)."""
+        if mode not in _MODES:
+            raise ValueError(f"mode must be one of {_MODES}, got {mode!r}")
+        self.mode = mode
+        self._comm = default_comm() if comm is None else comm
+        size = self._size = self._comm.Get_size()
+        rank = self._comm.Get_rank()
+        source_rank = _rows("source_rank", source_rank, None)
+        n = source_rank.size
+        columns = {
+            "source_array": _rows("source_array", source_array, n),
+            "source_index": _rows("source_index", source_index, n),
+            "target_rank": _rows("target_rank", target_rank, n),
+            "target_array": _rows("target_array", target_array, n),
+            "target_index": _rows("target_index", target_index, n),
+        }
+        error = None
+        if n and (
+            min(source_rank.min(), columns["target_rank"].min()) < 0
+            or max(source_rank.max(), columns["target_rank"].max()) >= size
+        ):
+            error = f"a rank of the rows is outside the communicator of {size} ranks"
+        elif any(
+            column.size and column.min() < 0
+            for name, column in columns.items()
+            if name != "target_rank"
+        ):
+            error = "the array numbers and indices must not be negative"
+        target_rank = columns["target_rank"]
+        with sp.region("mpiarray.IndexPlan.plan", tags=PROFILE_TAGS):
+            if error is None:
+                local = (source_rank == rank) & (target_rank == rank)
+                sends = (source_rank == rank) & ~local
+                receives = (target_rank == rank) & ~local
+                self._local = _pairs(
+                    columns["source_array"][local],
+                    columns["target_array"][local],
+                    columns["source_index"][local],
+                    columns["target_index"][local],
+                )
+                self._send = _Side(
+                    target_rank[sends],
+                    columns["source_array"][sends],
+                    columns["source_index"][sends],
+                    size,
+                )
+                self._receive = _Side(
+                    source_rank[receives],
+                    columns["target_array"][receives],
+                    columns["target_index"][receives],
+                    size,
+                )
+                self._num_local = int(np.count_nonzero(local))
+                counts = self._send.counts.tolist()
+            else:
+                counts = [-1] * size
+            disagree = "the ranks disagree on the rows between them"
+            problem = error
+            if size > 1:
+                theirs = self._comm.alltoall(counts)
+                if error is None and theirs != self._receive.counts.tolist():
+                    problem = disagree
+                problems = self._comm.allgather(problem)
+            else:
+                problems = [problem]
+        # an error of a rank's own rows first: it makes the counts disagree elsewhere
+        errors = sorted({p for p in problems if p}, key=lambda p: p == disagree)
+        if errors:
+            raise ValueError(errors[0])
+
+    @property
+    def num_sent(self) -> int:
+        """Elements this rank sends to other ranks per `execute`."""
+        return int(self._send.counts.sum())
+
+    @property
+    def num_received(self) -> int:
+        """Elements this rank receives from other ranks per `execute`."""
+        return int(self._receive.counts.sum())
+
+    @property
+    def num_local(self) -> int:
+        """Elements copied within this rank per `execute`."""
+        return self._num_local
+
+    def _write(self, target: Any, index: Any, values: Any) -> None:
+        if self.mode == "set":
+            target[index] = values
+        else:
+            xp.add.at(target, index, values)
+
+    @sp.profile("mpiarray.IndexPlan.execute", tags=PROFILE_TAGS)
+    def execute(self, sources: Sequence[Any], targets: Sequence[Any]) -> None:
+        """Move the elements from ``sources`` into ``targets``.
+
+        Collective over the plan's communicator when it has more than one rank.
+
+        Args:
+            sources: This rank's source arrays, numbered as in the rows.
+            targets: This rank's target arrays (may be the same arrays).
+
+        Raises:
+            ValueError: If an array is not C-contiguous.
+        """
+        flat_sources = [_flat(a, "source", k) for k, a in enumerate(sources)]
+        flat_targets = [_flat(a, "target", k) for k, a in enumerate(targets)]
+        # read every source before writing any target
+        local = [
+            (target, target_index, flat_sources[source][source_index])
+            for source, target, source_index, target_index in self._local
+        ]
+        receive = None
+        if self._size > 1:
+            dtype = (flat_sources or flat_targets)[0].dtype
+            send = xp.empty(self.num_sent, dtype=dtype)
+            for number, index, place in self._send.groups:
+                send[place] = flat_sources[number][index]
+            receive = xp.empty(self.num_received, dtype=dtype)
+            check_collective(self._comm, "index plan")
+            receiving = xp.mpi.mpi_buffer(receive, send=False, recv=True)
+            with xp.mpi.mpi_buffer(send) as sendbuf, receiving as recvbuf:
+                self._comm.Alltoallv(
+                    [sendbuf, (self._send.counts, self._send.offsets)],
+                    [recvbuf, (self._receive.counts, self._receive.offsets)],
+                )
+        for target, index, values in local:
+            self._write(flat_targets[target], index, values)
+        if receive is not None:
+            for number, index, place in self._receive.groups:
+                self._write(flat_targets[number], index, receive[place])
+
+    def __repr__(self) -> str:
+        """The mode and the element counts of this rank."""
+        return (
+            f"IndexPlan(mode={self.mode!r}, local={self.num_local}, "
+            f"sent={self.num_sent}, received={self.num_received})"
+        )

@@ -970,3 +970,28 @@ def test_compute_halos_keeps_filled_halos_up_to_date() -> None:
         )
     e = a * b  # outside the context the halos are zero again
     assert not _np(e.local_with_halos)[_halo_mask(e)].any()
+
+
+def test_use_storage_moves_the_values_and_the_halo_exchanges() -> None:
+    a = mpa.zeros((6, 4), halo=1)
+    a.local[...] = 1.0 + a.layout.rank
+    a.update_halos()  # its exchanges now point into the old storage
+    shape = a.local_with_halos.shape
+    buffer = xp.zeros(int(np.prod(shape)) + 3)
+    view = buffer[3:].reshape(shape)
+    a.use_storage(view)
+    assert a.local_with_halos is view
+    np.testing.assert_array_equal(xp.to_numpy(a.local), 1.0 + a.layout.rank)
+    a.local[...] = 10.0 * (1 + a.layout.rank)
+    a.update_halos()
+    np.testing.assert_array_equal(xp.to_numpy(buffer[3:]), xp.to_numpy(view.ravel()))
+    expected = mpa.zeros((6, 4), halo=1)
+    expected.local[...] = 10.0 * (1 + expected.layout.rank)
+    expected.update_halos()
+    np.testing.assert_array_equal(
+        xp.to_numpy(a.local_with_halos), xp.to_numpy(expected.local_with_halos)
+    )
+    with pytest.raises(ValueError, match="storage shape"):
+        a.use_storage(xp.zeros(3))
+    with pytest.raises(ValueError, match="dtype"):
+        a.use_storage(xp.zeros(shape, dtype=np.float32))
