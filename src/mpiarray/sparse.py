@@ -1,19 +1,19 @@
 """Stencil operators: fixed-sparsity-pattern linear operators on distributed arrays.
 
-::
+```python
+import mpiarray as mpa
+from mpiarray import StencilOperator
 
-    import mpiarray as mpa
-    from mpiarray import StencilOperator
-
-    u = mpa.zeros((64, 48), halo=1, periodic=True)
-    # the 5-point 2D Laplacian (unit spacing)
-    laplacian = StencilOperator(
-        u.layout,
-        offsets=[(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)],
-        coefficients=[4.0, -1.0, -1.0, -1.0, -1.0],
-    )
-    lu = laplacian.apply(u)        # a new DistributedArray, same layout as u
-    matrix = laplacian.to_petsc_mat()  # the same operator as a PETSc Mat
+u = mpa.zeros((64, 48), halo=1, periodic=True)
+# the 5-point 2D Laplacian (unit spacing)
+laplacian = StencilOperator(
+    u.layout,
+    offsets=[(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)],
+    coefficients=[4.0, -1.0, -1.0, -1.0, -1.0],
+)
+lu = laplacian.apply(u)        # a new DistributedArray, same layout as u
+matrix = laplacian.to_petsc_mat()  # the same operator as a PETSc Mat
+```
 
 A `StencilOperator` stores only its ``offsets`` (per-axis neighbour shifts)
 and ``coefficients`` (one scalar, or one array of `~Layout.local_shape`, per

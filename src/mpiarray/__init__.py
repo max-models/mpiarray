@@ -1,12 +1,12 @@
 """Distributed NumPy/CuPy arrays over MPI, with halo exchange.
 
-::
+```python
+import mpiarray as mpa
 
-    import mpiarray as mpa
-
-    a = mpa.array([1, 2, 3, 4])   # under mpiexec -n 2: [1, 2] on rank 0, [3, 4] on rank 1
-    b = mpa.zeros((64, 48), halo=1, periodic=(True, False))
-    total = (2 * a).sum()          # collective: the same value on every rank
+a = mpa.array([1, 2, 3, 4])   # under mpiexec -n 2: [1, 2] on rank 0, [3, 4] on rank 1
+b = mpa.zeros((64, 48), halo=1, periodic=(True, False))
+total = (2 * a).sum()          # collective: the same value on every rank
+```
 
 The creation functions (`array`, `zeros`, `arange`, `fromfunction`, ...)
 split the array along ``split`` (default: the first axis) over the ranks of

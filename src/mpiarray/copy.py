@@ -7,13 +7,13 @@ over which the plan sends. This is the transport behind exchanges between
 separate arrays, such as the halos of neighbouring patches of an adaptive
 mesh, each patch an array on its own ranks.
 
-::
-
-    plan = mpa.CopyPlan(
-        [(left, ((0, 4), (60, 64)), right, ((0, 4), (-4, 0)))],  # into right's halo
-        comm=MPI.COMM_WORLD,
-    )
-    plan.execute()  # every step; one ``Alltoallv`` over the parent communicator
+```python
+plan = mpa.CopyPlan(
+    [(left, ((0, 4), (60, 64)), right, ((0, 4), (-4, 0)))],  # into right's halo
+    comm=MPI.COMM_WORLD,
+)
+plan.execute()  # every step; one ``Alltoallv`` over the parent communicator
+```
 
 The plan is built once, with one ``allgather`` of where each array's blocks
 are, and then executed as often as needed. A target box may reach into the

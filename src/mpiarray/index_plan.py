@@ -7,13 +7,13 @@ cunumpy's GPU backend), given to `IndexPlan.execute` and read through their
 flat C-order view; a plan is a fixed pattern of indices, so one plan serves
 every set of arrays of the same sizes (several fields of one mesh).
 
-::
-
-    plan = mpa.IndexPlan(
-        source_rank, source_array, source_index,  # one entry per element
-        target_rank, target_array, target_index,
-    )
-    plan.execute([data], [data])  # every step: gather, one Alltoallv, scatter
+```python
+plan = mpa.IndexPlan(
+    source_rank, source_array, source_index,  # one entry per element
+    target_rank, target_array, target_index,
+)
+plan.execute([data], [data])  # every step: gather, one Alltoallv, scatter
+```
 
 This is the transport of schedules computed as index arrays (the halos and
 restriction of an adaptive mesh, with every patch's cells at an offset in one
