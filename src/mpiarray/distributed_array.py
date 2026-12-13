@@ -2918,11 +2918,11 @@ class DistributedArray:
         """Compare elementwise."""
         return self._binary_op(other, xp.less_equal)
 
-    def __eq__(self, other: object) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]  # ty: ignore[invalid-method-override]
+    def __eq__(self, other: object) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]  # ty: ignore[incompatible-method-override]
         """Compare elementwise for equality."""
         return self._binary_op(other, xp.equal)
 
-    def __ne__(self, other: object) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]  # ty: ignore[invalid-method-override]
+    def __ne__(self, other: object) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]  # ty: ignore[incompatible-method-override]
         """Compare elementwise for inequality."""
         return self._binary_op(other, xp.not_equal)
 
