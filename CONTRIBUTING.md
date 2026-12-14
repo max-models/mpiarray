@@ -10,12 +10,11 @@ cd mpiarray
 make install          # uv sync with the dev extra and the pre-commit hooks
 ```
 
-Without uv:
+Or by hand:
 
 ```bash
-python -m venv env && source env/bin/activate
-pip install -e ".[dev]"
-pre-commit install
+uv sync --extra dev
+uv run pre-commit install
 ```
 
 ## Develop

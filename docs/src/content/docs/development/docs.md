@@ -21,7 +21,7 @@ change them there, and update the version in `docs/package.json` and
 ## Requirements
 
 - Node 22 or newer.
-- The package installed with the `docs` extra: `pip install -e ".[docs]"`.
+- The package installed with the `docs` extra: `uv sync --extra docs`.
 - An MPI implementation (`mpiexec`) and the `mpi` extra, for the rank boundaries in the
   guides' plots: the notebooks run on 4 ranks (`DOCS_MPI_RANKS`). Without them they run on
   one rank and the plots show a single block.

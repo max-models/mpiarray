@@ -6,8 +6,8 @@ description: Install mpiarray, with or without MPI.
 In a Python 3.10+ environment:
 
 ```bash
-pip install "mpiarray[mpi]"   # with mpi4py, for runs under mpiexec
-pip install mpiarray          # serial only
+uv add "mpiarray[mpi]"   # with mpi4py, for runs under mpiexec
+uv add mpiarray          # serial only
 ```
 
 The `mpi` extra installs [mpi4py](https://mpi4py.readthedocs.io/), which needs an MPI
@@ -34,7 +34,7 @@ see [cunumpy](https://github.com/max-models/cunumpy) for selecting the backend.
 ```bash
 make install          # uv sync --extra dev, plus the pre-commit hooks
 # or
-pip install -e ".[dev]"
+uv sync --extra dev
 ```
 
 ## Optional extras
