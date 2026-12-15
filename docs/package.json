@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.3",
-    "@max-models/starlight-theme": "github:max-models/starlight-theme#v0",
+    "@max-models/maxpages": "github:max-models/maxpages#v0",
     "astro": "^7.5.1",
     "sharp": "^0.35.6"
   },
