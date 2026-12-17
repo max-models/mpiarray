@@ -49,6 +49,24 @@ launcher mpiarray uses maybempi's stand-in for `mpi4py.MPI` and never starts MPI
   before a stencil; `accumulate_halos()` adds the halo cells into the neighbours, as needed
   after depositing particles.
 
+## Moving between layouts
+
+`a.redistribute(layout)` moves an array to blocks cut another way, e.g. from blocks split
+along x to pencils whole along x. When the same move repeats, as the transposes of a
+distributed FFT do at every solve, a `RedistributePlan` finds what every rank sends once and
+keeps its buffers:
+
+```python
+blocks = mpa.Layout((64, 48), split=0)
+pencils = mpa.Layout((64, 48), split=1)
+plan = mpa.RedistributePlan(blocks, pencils, dtype=complex)
+back = plan.reverse()
+
+block = np.ones(blocks.local_shape, dtype=complex)
+pencil = plan.execute(block)  # collective: this rank's block of the pencils
+block = back.execute(pencil)
+```
+
 ## GPU arrays
 
 Select CuPy with `CUNUMPY_BACKEND=cupy` (or `xp.set_backend("cupy")`), Device buffers go through host memory

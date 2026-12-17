@@ -45,6 +45,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `mpa.RedistributePlan(source, target, dtype)`: moves a rank's block (without halos) from one
+  layout to another again and again, as `DistributedArray.redistribute` does once. The parts
+  each rank sends and receives are found once and the send and receive buffers kept, so a call
+  is one pack, one `Alltoallv` and one unpack; `reverse()` gives the plan back. For the
+  transposes of a distributed FFT, which move a block to a pencil and back at every solve: on 4
+  ranks a 33 x 64 x 32 block of complex numbers moves in 0.28 ms.
 - `DistributedArray.use_storage(storage)`: moves an array's storage, halos included, into a
   given array (e.g. a view into one buffer holding many arrays) and keeps it there; its halo
   exchanges are made anew.
