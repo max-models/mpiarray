@@ -7,6 +7,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Grid.from_params(params, periodic, comm=..., domain_decomposition=..., num_ghost_points=...)`:
+  the grid a parameter group declares (`mpiarray.grid.GridParams`, a protocol that
+  plasma-params' `UniformGrid` satisfies), periodic along flags or the field conditions'
+  `periodic_axes`; `mpiarray.grid.periodic_flags`.
 - `Grid`, `BoundingBox` and `DomainDecomposition` (with `PositionDecomposition`,
   `calculate_proc_sizes` and the `show`/`show_3d` views), moved from simgeometry:
   `mpiarray.grid`, `mpiarray.boundingbox`, `mpiarray.domain_decomposition`. `Grid.show` and

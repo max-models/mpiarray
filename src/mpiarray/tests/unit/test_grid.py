@@ -6,7 +6,7 @@ import pytest
 from maybempi import MPI
 
 from mpiarray.boundingbox import BoundingBox
-from mpiarray.grid import Grid
+from mpiarray.grid import Grid, GridParams, periodic_flags
 
 
 def test_domain(verbose: bool = False) -> None:
@@ -240,3 +240,51 @@ def test_a_device_scalar_bound_becomes_a_float() -> None:
 
     box = BoundingBox(lower_bound=(DeviceScalar(0.5),), upper_bound=(1.0,))
     assert type(box.lower_bound[0]) is float
+
+
+class _Params:
+    """A plain parameter group: what `Grid.from_params` reads, nothing of plasma-params."""
+
+    def __init__(self, **values) -> None:
+        self.__dict__.update(values)
+
+
+class _Walls:
+    periodic_axes = (False, True)
+
+
+def test_from_params_builds_the_declared_grid() -> None:
+    params = _Params(
+        ndim=2, lower_bound=(0.0, -1.0), upper_bound=(1.0, 1.0), num_gridpoints=(11, 8)
+    )
+    assert isinstance(params, GridParams)
+    grid = Grid.from_params(params, _Walls())
+    assert grid.periodic == (False, True)
+    assert grid.num_gridpoints == (11, 8)
+    # anisotropic: L/(n-1) on the bounded axis, L/n on the periodic one
+    np.testing.assert_allclose(grid.grid_spacing, (0.1, 0.25))
+    bounded = Grid.from_params(params)
+    np.testing.assert_allclose(bounded.grid_spacing, (0.1, 2.0 / 7))
+    flags = Grid.from_params(params, [True, False], num_ghost_points=1)
+    assert flags.num_gridpoints_local_with_ghosts == (13, 10)
+
+
+def test_from_params_takes_the_groups_decomposition() -> None:
+    params = _Params(
+        ndim=1,
+        lower_bound=(0.0,),
+        upper_bound=(1.0,),
+        num_gridpoints=5,
+        domain_decomposition=[True],
+    )
+    grid = Grid.from_params(params, comm=MPI.COMM_WORLD)
+    assert grid.num_gridpoints == (5,)
+    np.testing.assert_allclose(grid.grid_spacing, (0.25,))
+
+
+def test_periodic_flags_must_match_the_axes() -> None:
+    assert periodic_flags(None, 2) == (False, False)
+    assert periodic_flags(_Walls(), 2) == (False, True)
+    with pytest.raises(ValueError, match="2 axes, the periodic flags 3"):
+        periodic_flags([True, True, False], 2)
+    assert not isinstance(object(), GridParams)
