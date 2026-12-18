@@ -11,12 +11,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the grid a parameter group declares (`mpiarray.grid.GridParams`, a protocol that
   plasma-params' `UniformGrid` satisfies), periodic along flags or the field conditions'
   `periodic_axes`; `mpiarray.grid.periodic_flags`.
-- `Grid`, `BoundingBox` and `DomainDecomposition` (with `PositionDecomposition`,
-  `calculate_proc_sizes` and the `show`/`show_3d` views), moved from simgeometry:
-  `mpiarray.grid`, `mpiarray.boundingbox`, `mpiarray.domain_decomposition`. `Grid.show` and
-  `Grid.show_3d` did not move; draw a grid with simgeometry's `GeometryCollection.show(grid=...)`.
-  New dependency: methodcard (the method cards of the grid and the decomposition); new extras
-  `plot` and `interactive`.
+- `Grid`, `BoundingBox` and `DomainDecomposition` (with `PositionDecomposition` and
+  `calculate_proc_sizes`), moved from simgeometry: `mpiarray.grid`, `mpiarray.boundingbox`,
+  `mpiarray.domain_decomposition`. They do not draw themselves: plasma-plots'
+  `plasma_plots.geometry.plot_grid` and `plot_decomposition` draw a grid and the subdomains of
+  a decomposition (one box per rank). New dependency: methodcard (the method cards of the grid
+  and the decomposition).
 
 ### Changed
 

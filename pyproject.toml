@@ -52,10 +52,6 @@ optional-dependencies.docs = [
 # without mpi4py, mpiarray runs serially on maybempi's stand-in for mpi4py.MPI
 # HDF5 files: save_hdf5/load_hdf5 (parallel with an MPI-enabled h5py build)
 optional-dependencies.hdf5 = [ "h5py" ]
-# DomainDecomposition.show_3d: the subdomains as a PyVista scene
-optional-dependencies.interactive = [ "mpiarray[plot]", "plasma-plots>=0.2.5", "pyvista>=0.44" ]
-# DomainDecomposition.show: the subdomains drawn with Matplotlib
-optional-dependencies.plot = [ "matplotlib" ]
 optional-dependencies.mpi = [ "mpi4py" ]
 # xarray interoperability (mpiarray.xarray): a gathered array as a labeled DataArray
 optional-dependencies.units = [ "astropy" ]
@@ -123,7 +119,7 @@ include = [ "src" ]
 
 [tool.ty.analysis]
 # CuPy, petsc4py and PyVista are optional and not installed in CI
-allowed-unresolved-imports = [ "cupy", "petsc4py", "pyvista" ]
+allowed-unresolved-imports = [ "cupy", "petsc4py" ]
 
 # PRs to devel test against the devel branches of the max-models packages (pinned in
 # uv.lock); PRs to main and the release use PyPI only (CI sets UV_NO_SOURCES).
