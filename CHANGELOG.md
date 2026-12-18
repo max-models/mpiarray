@@ -5,6 +5,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `Grid`, `BoundingBox` and `DomainDecomposition` (with `PositionDecomposition`,
+  `calculate_proc_sizes` and the `show`/`show_3d` views), moved from simgeometry:
+  `mpiarray.grid`, `mpiarray.boundingbox`, `mpiarray.domain_decomposition`. `Grid.show` and
+  `Grid.show_3d` did not move; draw a grid with simgeometry's `GeometryCollection.show(grid=...)`.
+  New dependency: methodcard (the method cards of the grid and the decomposition); new extras
+  `plot` and `interactive`.
+
 ### Changed
 
 - `CopyPlan` packs and unpacks with one gather and one scatter per array (flat storage

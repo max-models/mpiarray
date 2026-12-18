@@ -8,8 +8,18 @@ export default defineDocs({
 	title: 'mpiarray',
 	description: 'MPI domain decomposition and distributed NumPy/CuPy arrays with halo exchange.',
 	pythonPackage: 'mpiarray',
+	// the method cards: a Numerics section with the overview (numerics/index.mdx) and one page per module
+	methodcard: {
+		pages: true,
+		index: false,
+		labels: {
+			'mpiarray.grid': 'Grid',
+			'mpiarray.domain_decomposition': 'Domain decomposition',
+		},
+	},
 	nav: [
 		{ label: 'Getting started', link: '/getting-started/installation/' },
+		{ label: 'Numerics', link: '/numerics/' },
 		{ label: 'Development', link: '/development/docs/' },
 		{ label: 'API', link: '/api/mpiarray/' },
 	],

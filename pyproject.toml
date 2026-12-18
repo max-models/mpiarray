@@ -24,6 +24,7 @@ classifiers = [
 dependencies = [
   "cunumpy>=0.6.3",
   "maybempi>=0.1.2",
+  "methodcard",
   "numpy",
   "scope-profiler>=0.7.5",
 ]
@@ -51,13 +52,17 @@ optional-dependencies.docs = [
 # without mpi4py, mpiarray runs serially on maybempi's stand-in for mpi4py.MPI
 # HDF5 files: save_hdf5/load_hdf5 (parallel with an MPI-enabled h5py build)
 optional-dependencies.hdf5 = [ "h5py" ]
+# DomainDecomposition.show_3d: the subdomains as a PyVista scene
+optional-dependencies.interactive = [ "mpiarray[plot]", "plasma-plots>=0.2.5", "pyvista>=0.44" ]
+# DomainDecomposition.show: the subdomains drawn with Matplotlib
+optional-dependencies.plot = [ "matplotlib" ]
 optional-dependencies.mpi = [ "mpi4py" ]
 # xarray interoperability (mpiarray.xarray): a gathered array as a labeled DataArray
 optional-dependencies.units = [ "astropy" ]
 optional-dependencies.xarray = [ "xarray" ]
 # PETSc interoperability (mpiarray.petsc): DMDAs with a layout's decomposition
 # matplotlib and nbformat: the guides are also run as tests, under MPI
-optional-dependencies.test = [ "astropy", "h5py", "matplotlib", "nbformat>=5.10", "pytest", "pytest-cov", "xarray" ]
+optional-dependencies.test = [ "astropy", "h5py", "matplotlib", "methodcard[symbolic]", "nbformat>=5.10", "pytest", "pytest-cov", "xarray" ]
 urls."Source" = "https://github.com/max-models/mpiarray"
 
 [project.entry-points."scope_profiler.opt_in_tags"]
@@ -117,12 +122,13 @@ python-version = "3.10"
 include = [ "src" ]
 
 [tool.ty.analysis]
-# CuPy and petsc4py are optional and not installed in CI
-allowed-unresolved-imports = [ "cupy", "petsc4py" ]
+# CuPy, petsc4py and PyVista are optional and not installed in CI
+allowed-unresolved-imports = [ "cupy", "petsc4py", "pyvista" ]
 
 # PRs to devel test against the devel branches of the max-models packages (pinned in
 # uv.lock); PRs to main and the release use PyPI only (CI sets UV_NO_SOURCES).
 [tool.uv.sources]
+methodcard = { git = "https://github.com/max-models/methodcard", branch = "devel" }
 cunumpy = { git = "https://github.com/max-models/cunumpy", branch = "devel" }
 maybempi = { git = "https://github.com/max-models/maybempi", branch = "devel" }
 plasma-plots = { git = "https://github.com/max-models/plasma-plots", branch = "devel" }
