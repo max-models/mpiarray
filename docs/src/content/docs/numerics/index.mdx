@@ -1,0 +1,16 @@
+---
+title: Overview
+description: The uniform grid and its split over a process grid, as method cards.
+sidebar:
+  label: Overview
+---
+
+A [grid](/mpiarray/numerics/grid/) has uniform nodes per axis, the first and last on the
+bounds (one spacing short of the upper bound on a periodic axis). The
+[domain decomposition](/mpiarray/numerics/domain-decomposition/) splits it over a process grid
+with row-major ranks: one near-even split of the nodes (or cuts weighted by the work), shared by
+the field arrays and the markers, whose owner follows from the subdomain edges.
+
+Each equation on these pages is declared on the code that implements it, as a method card, and
+checked by the tests: the decomposition against brute-force owners and with runs on 4 and 6
+MPI ranks.

@@ -6,8 +6,7 @@ elementwise operations stay local, reductions, gathers and global indexing are c
 It builds on cunumpy (the NumPy/CuPy backend and its MPI buffer helpers), maybempi (mpi4py
 under a launcher, a serial stand-in otherwise) and scope-profiler (profiling regions). It is
 the storage and decomposition layer under mpifield (field storage), mpiparticles (`migrate`
-for particle exchange), patchwork (`CopyPlan` for patch halos), simgeometry (grids and domain
-decomposition) and picnic (`Layout`, `zeros`, `migrate`).
+for particle exchange), patchwork (`CopyPlan` for patch halos), simgeometry (shapes on a `Grid`) and picnic (`Layout`, `zeros`, `migrate`).
 
 ## Layout
 
@@ -26,6 +25,11 @@ src/mpiarray/
   petsc.py              PETSc DMDA with a layout's decomposition, Vec <-> array copies (lazy petsc4py)
   xarray.py             to_xarray: gathered array as an xarray.DataArray (lazy xarray)
   ufuncs.py             module-level aliases of NumPy ufuncs (mpa.sin, mpa.maximum, ...)
+  grid.py               Grid: uniform nodes per axis over a BoundingBox, this rank's index bounds
+  boundingbox.py        BoundingBox (bounds, communicator, decomposition) and Bounds
+  domain_decomposition.py DomainDecomposition: process grid, node cuts, owner ranks; PositionDecomposition
+  _decomposition_views.py DomainDecomposition.show / show_3d (Matplotlib, PyVista)
+  _normalize.py         ensure_dim_tuple and the type aliases of the grid classes
   _units.py             astropy unit algebra for DistributedArray's optional unit (lazy astropy)
   _mpi.py               MPI module choice, default_comm, MPIARRAY_DEBUG collective checks
   _profiling.py         PROFILE_TAGS = ("mpiarray",)
