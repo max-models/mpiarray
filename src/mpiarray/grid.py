@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import itertools
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Protocol, runtime_checkable
 
 import cunumpy as xp
 import numpy as np
@@ -13,6 +14,49 @@ from numpy import ndarray
 
 from mpiarray._normalize import Array, ConfigValue, Printable, ensure_dim_tuple
 from mpiarray.boundingbox import BoundingBox
+
+
+@runtime_checkable
+class GridParams(Protocol):
+    """What `Grid.from_params` reads: a box and its node counts.
+
+    plasma-params' ``UniformGrid`` satisfies it, as does any object with these attributes
+    (one bound and one count per axis, or a scalar count for every axis).
+    """
+
+    @property
+    def ndim(self) -> int:
+        """The number of axes."""
+        ...
+
+    @property
+    def lower_bound(self) -> Sequence[float]:
+        """The lower bound of each axis."""
+        ...
+
+    @property
+    def upper_bound(self) -> Sequence[float]:
+        """The upper bound of each axis."""
+        ...
+
+    @property
+    def num_gridpoints(self) -> int | Sequence[int]:
+        """The nodes along each axis, or one count for every axis."""
+        ...
+
+
+def periodic_flags(periodic: Any, ndim: int) -> tuple[bool, ...]:
+    """Return one periodic flag per axis.
+
+    ``periodic`` is one flag per axis, None (all bounded) or an object with
+    ``periodic_axes`` (plasma-params' ``FieldBCs``).
+    """
+    if periodic is None:
+        return (False,) * ndim
+    flags = tuple(bool(flag) for flag in getattr(periodic, "periodic_axes", periodic))
+    if len(flags) != ndim:
+        raise ValueError(f"the grid has {ndim} axes, the periodic flags {len(flags)}")
+    return flags
 
 
 @method(
@@ -84,7 +128,7 @@ class Grid(BoundingBox):
         # On a bounded axis the first and last node sit on the boundary; on a
         # periodic axis the last node is a neighbour of the first, not a copy
         # of it, so there are ``n`` cells over the length rather than ``n-1``.
-        # This is the same convention as ``FieldConfig.node_spacing`` and
+        # This is the same convention as plasma-params' ``UniformGrid`` and
         # the field solvers, so markers and the solver agree on where the
         # nodes are.
         periodic_axes = self.periodic or (False,) * ndim
@@ -104,6 +148,35 @@ class Grid(BoundingBox):
         self._local_extent()
         # Same neighbours as the decomposition: periodic wrap, PROC_NULL at walls.
         self._neighbor_ranks = list(self.domain_decomposition_class.neighbour_ranks)
+
+    @classmethod
+    def from_params(
+        cls,
+        params: GridParams,
+        periodic: Any = None,
+        *,
+        comm: MPI.Comm | None = None,
+        domain_decomposition: ConfigValue = None,
+        num_ghost_points: int = 0,
+    ) -> Grid:
+        """Build the grid a parameter group declares (`GridParams`).
+
+        ``periodic`` is one flag per axis, an object with ``periodic_axes`` (the field
+        conditions) or None (all bounded); ``domain_decomposition`` defaults to the
+        group's own, if it has one.
+        """
+        if domain_decomposition is None:
+            domain_decomposition = getattr(params, "domain_decomposition", None)
+        return cls(
+            ndim=params.ndim,
+            lower_bound=params.lower_bound,
+            upper_bound=params.upper_bound,
+            num_gridpoints=params.num_gridpoints,
+            num_ghost_points=num_ghost_points,
+            comm=comm,
+            domain_decomposition=domain_decomposition,
+            periodic=periodic_flags(periodic, params.ndim),
+        )
 
     def set_node_cuts(self, cuts) -> None:
         """Split this grid's nodes at ``cuts`` (`DomainDecomposition.set_node_cuts`).
