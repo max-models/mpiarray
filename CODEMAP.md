@@ -28,7 +28,6 @@ src/mpiarray/
   grid.py               Grid: uniform nodes per axis over a BoundingBox, this rank's index bounds
   boundingbox.py        BoundingBox (bounds, communicator, decomposition) and Bounds
   domain_decomposition.py DomainDecomposition: process grid, node cuts, owner ranks; PositionDecomposition
-  _decomposition_views.py DomainDecomposition.show / show_3d (Matplotlib, PyVista)
   _normalize.py         ensure_dim_tuple and the type aliases of the grid classes
   _units.py             astropy unit algebra for DistributedArray's optional unit (lazy astropy)
   _mpi.py               MPI module choice, default_comm, MPIARRAY_DEBUG collective checks

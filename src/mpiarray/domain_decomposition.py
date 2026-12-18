@@ -6,8 +6,8 @@ particles (`DomainDecomposition.owner_ranks`) and, through
 fields, so that markers and fields agree on who owns what.
 
 `DomainDecomposition.preview` builds the decomposition of a parallel run
-without a communicator, for inspection and planning; `DomainDecomposition.show_3d`
-and `DomainDecomposition.show` draw its subdomains.
+without a communicator, for inspection and planning; plasma-plots'
+`plasma_plots.geometry.plot_decomposition` draws its subdomains.
 """
 
 from __future__ import annotations
@@ -394,7 +394,7 @@ class DomainDecomposition:
         """Return the decomposition a ``size``-rank run would use, without a communicator.
 
         This is for inspection and planning, e.g. to draw the subdomains in
-        the docs (`show_3d`, `show`) or to check the local array
+        the docs (plasma-plots' `plot_decomposition`) or to check the local array
         sizes of a run before launching it. Nothing communicates: the result
         has no communicator (``comm`` is ``None``) and `layout` raises.
 
@@ -725,84 +725,6 @@ class DomainDecomposition:
         self._check_grid(lower_bound, upper_bound, num_gridpoints)
         grid = (tuple(lower_bound), tuple(upper_bound), tuple(num_gridpoints))
         return [self.subdomain_bounds(rank, *grid) for rank in range(self.mpi_size)]
-
-    def show_3d(
-        self,
-        lower_bound: Sequence[float],
-        upper_bound: Sequence[float],
-        num_gridpoints: Sequence[int],
-        *,
-        shape: Any = None,
-        opacity: float = 0.25,
-        shape_opacity: float = 1.0,
-        resolution: int = 48,
-        legend: bool | None = None,
-        plotter: Any = None,
-        display: bool = True,
-        save: str | None = None,
-    ) -> Any:
-        """Draw every rank's subdomain as a translucent box, coloured by rank.
-
-        Needs the ``interactive`` extra (PyVista and plasma-plots). The boxes
-        are drawn with ``plasma_plots.pyvista_plots.pyvista_surfaces``, one
-        mesh per rank labelled ``"rank r"``, with their edges. ``shape`` (a 3D
-        shape or collection) is drawn inside them. ``legend=None`` shows the
-        rank legend for up to 16 ranks and colours by a ``rank`` scalar bar
-        above that. Returns the ``pyvista.Plotter``; it is shown only with
-        ``display=True``, and ``save`` writes a screenshot. Combine it with
-        `preview` to see the split of a parallel run; no MPI operation is
-        performed.
-        """
-        from mpiarray._decomposition_views import show_decomposition_3d
-
-        return show_decomposition_3d(
-            self,
-            lower_bound,
-            upper_bound,
-            num_gridpoints,
-            shape=shape,
-            opacity=opacity,
-            shape_opacity=shape_opacity,
-            resolution=resolution,
-            legend=legend,
-            plotter=plotter,
-            display=display,
-            save=save,
-        )
-
-    def show(
-        self,
-        lower_bound: Sequence[float],
-        upper_bound: Sequence[float],
-        num_gridpoints: Sequence[int],
-        *,
-        shape: Any = None,
-        ax: Any = None,
-        opacity: float = 0.35,
-        labels: bool = True,
-        display: bool = True,
-        save: str | None = None,
-    ) -> Any:
-        """Draw a 2D decomposition with Matplotlib: one rectangle per rank.
-
-        Each subdomain is filled in its rank's colour and labelled with its
-        rank (``labels``); ``shape`` (a 2D shape or collection) is outlined on
-        top. Returns the Matplotlib axes. No MPI operation is performed.
-        """
-        from mpiarray._decomposition_views import show_decomposition_2d
-
-        return show_decomposition_2d(
-            self,
-            lower_bound,
-            upper_bound,
-            num_gridpoints,
-            shape=shape,
-            ax=ax,
-            opacity=opacity,
-            labels=labels,
-            display=display,
-            save=save,
-        )
 
     def _components(self, positions: Any, layout: Layout) -> Any:
         """Return ``positions`` as a float ``(ndim, n)`` array on the active backend."""
