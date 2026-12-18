@@ -1,5 +1,7 @@
 """Tests of BoundingBox and Grid."""
 
+from dataclasses import dataclass
+
 import cunumpy as xp
 import numpy as np
 import pytest
@@ -242,11 +244,15 @@ def test_a_device_scalar_bound_becomes_a_float() -> None:
     assert type(box.lower_bound[0]) is float
 
 
+@dataclass
 class _Params:
     """A plain parameter group: what `Grid.from_params` reads, nothing of plasma-params."""
 
-    def __init__(self, **values) -> None:
-        self.__dict__.update(values)
+    ndim: int
+    lower_bound: tuple[float, ...]
+    upper_bound: tuple[float, ...]
+    num_gridpoints: int | tuple[int, ...]
+    domain_decomposition: list[bool] | None = None
 
 
 class _Walls:

@@ -24,10 +24,25 @@ class GridParams(Protocol):
     (one bound and one count per axis, or a scalar count for every axis).
     """
 
-    ndim: int
-    lower_bound: Sequence[float]
-    upper_bound: Sequence[float]
-    num_gridpoints: int | Sequence[int]
+    @property
+    def ndim(self) -> int:
+        """The number of axes."""
+        ...
+
+    @property
+    def lower_bound(self) -> Sequence[float]:
+        """The lower bound of each axis."""
+        ...
+
+    @property
+    def upper_bound(self) -> Sequence[float]:
+        """The upper bound of each axis."""
+        ...
+
+    @property
+    def num_gridpoints(self) -> int | Sequence[int]:
+        """The nodes along each axis, or one count for every axis."""
+        ...
 
 
 def periodic_flags(periodic: Any, ndim: int) -> tuple[bool, ...]:
