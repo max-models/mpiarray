@@ -571,6 +571,14 @@ def test_decomposition_show_draws_one_rectangle_per_rank(tmp_path) -> None:
         plt.close("all")
     with pytest.raises(ValueError, match="two-dimensional"):
         DomainDecomposition.preview(4, ndim=3).show((0, 0, 0), (1, 1, 1), (5, 5, 5))
+    # more than 10 ranks take tab20, more than 20 the turbo colour map
+    for size in (16, 24):
+        ax = DomainDecomposition.preview(size, ndim=2).show(
+            (0.0, 0.0), (1.0, 1.0), (33, 33), labels=False, display=False
+        )
+        assert len(ax.patches) == size and not ax.texts
+        assert len({p.get_facecolor() for p in ax.patches}) == size
+        plt.close("all")
 
 
 def test_explicit_node_cuts_move_the_blocks_and_the_owners():
@@ -670,3 +678,21 @@ def test_a_grid_follows_its_cuts_mpi4() -> None:
     assert grid.proc_index_bounds == [
         tuple(b) for b in grid.domain_decomposition_class.get_index_bounds((9, 8))
     ]
+
+
+@pytest.mark.parametrize(
+    ("size", "decompose", "expected"),
+    [
+        (6, [True, True, True], [2, 1, 3]),
+        (16, [True, True, True], [2, 2, 4]),
+        (7, [True, True], [1, 7]),
+        (4, [False, True, False], [1, 4, 1]),
+        (4, [False, False], [1, 1]),
+    ],
+)
+def test_calculate_proc_sizes(
+    size: int, decompose: list[bool], expected: list[int]
+) -> None:
+    from mpiarray.domain_decomposition import calculate_proc_sizes
+
+    assert calculate_proc_sizes(size, decompose) == expected
