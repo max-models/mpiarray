@@ -506,38 +506,6 @@ def test_owner_ranks_agree_with_the_boxes(size, decompose, lower, upper, nodes) 
         )
 
 
-def test_decomposition_show_3d_returns_a_plotter(tmp_path) -> None:
-    """The 3D view draws one box per rank with plasma-plots."""
-    pv = pytest.importorskip("pyvista")
-    pytest.importorskip("plasma_plots")
-
-    preview = DomainDecomposition.preview(8, ndim=3)
-    plotter = preview.show_3d(
-        (0.0, 0.0, 0.0),
-        (2.0, 1.0, 1.0),
-        (17, 9, 9),
-        display=False,
-        save=tmp_path / "ranks.png",
-    )
-    try:
-        assert isinstance(plotter, pv.Plotter)
-        assert len(plotter.meshes) == 8
-        assert plotter.legend is not None
-        assert (tmp_path / "ranks.png").stat().st_size > 0
-    finally:
-        plotter.close()
-    # Many ranks are coloured by a rank scalar bar instead of a legend.
-    plotter = DomainDecomposition.preview(64, ndim=3).show_3d(
-        (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (9, 9, 9), display=False
-    )
-    try:
-        assert len(plotter.meshes) == 64 and "rank" in plotter.scalar_bars
-    finally:
-        plotter.close()
-    with pytest.raises(ValueError, match="three-dimensional"):
-        DomainDecomposition.preview(4, ndim=2).show_3d((0, 0), (1, 1), (5, 5))
-
-
 class _Outline:
     """A shape as the 2D view sees it: ``ndim`` and closed ``outlines()`` of shape (2, n)."""
 
@@ -546,39 +514,6 @@ class _Outline:
     def outlines(self) -> list[np.ndarray]:
         angle = np.linspace(0.0, 2.0 * np.pi, 32, endpoint=False)
         return [np.array([1.0 + 0.3 * np.cos(angle), 0.5 + 0.3 * np.sin(angle)])]
-
-
-def test_decomposition_show_draws_one_rectangle_per_rank(tmp_path) -> None:
-    """The 2D Matplotlib view: a rectangle and a label per rank, the shape on top."""
-    matplotlib = pytest.importorskip("matplotlib")
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    ax = DomainDecomposition.preview(6, ndim=2).show(
-        (0.0, 0.0),
-        (2.0, 1.0),
-        (17, 9),
-        shape=_Outline(),
-        display=False,
-        save=tmp_path / "ranks.png",
-    )
-    try:
-        assert len(ax.patches) == 6
-        assert [t.get_text() for t in ax.texts] == [f"rank {r}" for r in range(6)]
-        assert len(ax.lines) == 1
-        assert (tmp_path / "ranks.png").stat().st_size > 0
-    finally:
-        plt.close("all")
-    with pytest.raises(ValueError, match="two-dimensional"):
-        DomainDecomposition.preview(4, ndim=3).show((0, 0, 0), (1, 1, 1), (5, 5, 5))
-    # more than 10 ranks take tab20, more than 20 the turbo colour map
-    for size in (16, 24):
-        ax = DomainDecomposition.preview(size, ndim=2).show(
-            (0.0, 0.0), (1.0, 1.0), (33, 33), labels=False, display=False
-        )
-        assert len(ax.patches) == size and not ax.texts
-        assert len({p.get_facecolor() for p in ax.patches}) == size
-        plt.close("all")
 
 
 def test_explicit_node_cuts_move_the_blocks_and_the_owners():

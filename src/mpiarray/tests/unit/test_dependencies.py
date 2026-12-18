@@ -12,15 +12,12 @@ ALLOWED = {
     "astropy",  # lazily, for unit arithmetic (the units extra)
     "cunumpy",
     "maybempi",
-    "matplotlib",  # lazily, in DomainDecomposition.show
     "methodcard",  # the method cards of the grid and the decomposition
     "mpi4py",
     "numpy",
     "cupy",  # lazily, in DistributedArray.to_cupy()
     "h5py",  # lazily, for save_hdf5/load_hdf5 (the hdf5 extra)
-    "petsc4py",
-    "plasma_plots",  # lazily, in DomainDecomposition.show_3d (the interactive extra)
-    "pyvista",  # lazily, in DomainDecomposition.show_3d (the interactive extra)  # lazily, in mpiarray.petsc (installed separately)
+    "petsc4py",  # lazily, in mpiarray.petsc (installed separately)
     "scope_profiler",  # the opt-in profiling regions (off unless enabled)
     "xarray",  # lazily, in mpiarray.xarray (the xarray extra)
     "typing_extensions",  # under TYPE_CHECKING only
