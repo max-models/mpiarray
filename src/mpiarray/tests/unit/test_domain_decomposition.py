@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -670,7 +671,7 @@ def test_adjacent_ranks_are_the_blocks_one_step_away(
         owners = ddcomp.owner_ranks(np.array(points).T, *grid)
         expected = tuple(sorted(set(int(o) for o in owners) - {rank}))
         assert ddcomp.adjacent_ranks == expected
-        bound = ddcomp.position_decomposition(*grid)
+        bound: Any = ddcomp.position_decomposition(*grid)
         assert bound.neighbours == expected
 
 

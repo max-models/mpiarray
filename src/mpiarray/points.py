@@ -34,7 +34,7 @@ def _neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
     return cached[2]
 
 
-def _create_neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
+def _create_neighbour_graph(comm: Any, neighbours: tuple[int, ...]) -> Any:
     """Make the graph communicator of ``neighbours`` the current one; collective on ``comm``."""
     graph = comm.Create_dist_graph_adjacent(
         list(neighbours), list(neighbours), reorder=False
@@ -157,7 +157,7 @@ def migrate(
         flags = np.array([0 if inside else 1, 1 if graph is None else 0], np.int32)
         comm.Allreduce(MPI.IN_PLACE, flags, op=MPI.MAX)
         far = flags[:1]
-        if flags[1]:
+        if flags[1] or graph is None:
             graph = _create_neighbour_graph(comm, peers)
         if not far[0]:
             send = np.bincount(index, minlength=len(peers)).astype(np.int64)
