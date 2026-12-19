@@ -99,3 +99,16 @@ def test_bad_neighbours() -> None:
         pytest.skip("one rank returns before the neighbours are used")
     with pytest.raises(ValueError, match="neighbours must be ranks"):
         mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[size])
+
+
+def test_neighbours_that_change_on_some_ranks_only() -> None:
+    # a ring, then the ring with an extra edge 0 - 2: only ranks 0 and 2 get new
+    # neighbours, the others reuse their graph; no rank may hang
+    ids = rank * 10 + np.arange(3)
+    destinations = np.full(3, (rank + 1) % size)
+    for extra in (False, True):
+        neighbours = _ring(rank)
+        if extra and rank in (0, 2 % size):
+            neighbours.append(2 % size if rank == 0 else 0)
+        (got,) = mpa.migrate(destinations, ids, neighbours=neighbours)
+        np.testing.assert_array_equal(xp.to_numpy(got), _expected(ids, destinations))

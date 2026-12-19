@@ -26,20 +26,18 @@ _GRAPHS: dict[tuple[int, tuple[int, ...]], tuple[Any, Any]] = {}
 
 
 def _neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
-    """Return the graph communicator whose edges join this rank to ``neighbours``.
+    """Return the cached graph communicator joining this rank to ``neighbours``, or None."""
+    cached = _GRAPHS.get((id(comm), neighbours))
+    return cached[1] if cached is not None and cached[0] is comm else None
 
-    Collective on the first call for a communicator and neighbour list (every rank
-    creates it at once); cached afterwards.
-    """
-    key = (id(comm), neighbours)
-    cached = _GRAPHS.get(key)
-    if cached is None or cached[0] is not comm:
-        graph = comm.Create_dist_graph_adjacent(
-            list(neighbours), list(neighbours), reorder=False
-        )
-        cached = (comm, graph)
-        _GRAPHS[key] = cached
-    return cached[1]
+
+def _create_neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
+    """Create and cache the graph communicator of ``neighbours``; collective on ``comm``."""
+    graph = comm.Create_dist_graph_adjacent(
+        list(neighbours), list(neighbours), reorder=False
+    )
+    _GRAPHS[(id(comm), neighbours)] = (comm, graph)
+    return graph
 
 
 def _offsets(counts: list[int]) -> list[int]:
@@ -147,8 +145,14 @@ def migrate(
         ranks = np.asarray(peers, dtype=np.int64)
         index = np.minimum(np.searchsorted(ranks, host), len(peers) - 1)
         inside = bool((ranks[index] == host).all())
-        far = np.array([0 if inside else 1], dtype=np.int32)
-        comm.Allreduce(MPI.IN_PLACE, far, op=MPI.MAX)
+        # one reduction decides both: a row goes beyond the neighbours somewhere,
+        # and a rank has no graph for its neighbours yet (all ranks then create theirs
+        # together, as creating one is collective)
+        flags = np.array([0 if inside else 1, 1 if graph is None else 0], np.int32)
+        comm.Allreduce(MPI.IN_PLACE, flags, op=MPI.MAX)
+        far = flags[:1]
+        if flags[1]:
+            graph = _create_neighbour_graph(comm, peers)
         if not far[0]:
             send = np.bincount(index, minlength=len(peers)).astype(np.int64)
             receive = np.zeros(len(peers), dtype=np.int64)
