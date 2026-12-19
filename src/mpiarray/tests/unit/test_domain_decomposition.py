@@ -631,3 +631,49 @@ def test_calculate_proc_sizes(
     from mpiarray.domain_decomposition import calculate_proc_sizes
 
     assert calculate_proc_sizes(size, decompose) == expected
+
+
+@pytest.mark.parametrize(
+    ("proc_sizes", "periodic"),
+    [
+        ((4,), (True,)),
+        ((4,), (False,)),
+        ((2,), (True,)),
+        ((3, 2), (False, True)),
+        ((3, 3, 2), (True, False, True)),
+        ((1, 4), (True, True)),
+    ],
+)
+def test_adjacent_ranks_are_the_blocks_one_step_away(
+    proc_sizes: tuple[int, ...], periodic: tuple[bool, ...]
+) -> None:
+    """Every block reached by a move of less than a block width, and no other."""
+    size = math.prod(proc_sizes)
+    ndim = len(proc_sizes)
+    grid = ((0.0,) * ndim, (1.0,) * ndim, (13,) * ndim)
+    for rank in range(size):
+        ddcomp = DomainDecomposition.preview(
+            proc_sizes=proc_sizes, periodic=periodic, rank=rank
+        )
+        low, high = ddcomp.subdomain_bounds(rank, *grid)
+        # points around the block, a little beyond each face, edge and corner
+        points = []
+        for offset in itertools.product((-1, 0, 1), repeat=ndim):
+            point = []
+            for axis, step in enumerate(offset):
+                width = high[axis] - low[axis]
+                x = low[axis] + 0.5 * width + step * 0.6 * width
+                if periodic[axis]:
+                    x %= 1.0
+                point.append(x)
+            points.append(point)
+        owners = ddcomp.owner_ranks(np.array(points).T, *grid)
+        expected = tuple(sorted(set(int(o) for o in owners) - {rank}))
+        assert ddcomp.adjacent_ranks == expected
+        bound = ddcomp.position_decomposition(*grid)
+        assert bound.neighbours == expected
+
+
+def test_replicated_decomposition_has_no_adjacent_ranks() -> None:
+    ddcomp = DomainDecomposition.preview(4, decompose=[False, False])
+    assert ddcomp.adjacent_ranks == ()

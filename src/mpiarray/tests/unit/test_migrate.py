@@ -46,3 +46,56 @@ def test_empty_and_bad_inputs() -> None:
         mpa.migrate(np.zeros(2, dtype=int), np.zeros(3))
     with pytest.raises(ValueError, match="1-D array of ranks"):
         mpa.migrate(np.zeros((2, 1), dtype=int), np.zeros(2))
+
+
+def _ring(rank_: int) -> list[int]:
+    """The two neighbours of a rank on a periodic ring of all ranks."""
+    return [(rank_ - 1) % size, (rank_ + 1) % size]
+
+
+def _expected(ids: np.ndarray, destinations: np.ndarray) -> np.ndarray:
+    sent = comm.allgather((ids, destinations))
+    return np.concatenate([i[d == rank] for i, d in sent])
+
+
+def test_neighbour_rows_equal_the_all_rank_path() -> None:
+    rng = np.random.default_rng(7 + rank)
+    count = 30 + 5 * rank
+    ids = rank * 1000 + np.arange(count)
+    destinations = np.array(_ring(rank) + [rank])[rng.integers(0, 3, count)]
+    positions = np.stack([ids, 2 * ids], axis=1).astype(float)
+    got_ids, got_positions = mpa.migrate(
+        destinations, ids, positions, neighbours=_ring(rank)
+    )
+    all_ids, all_positions = mpa.migrate(destinations, ids, positions)
+    expected = _expected(ids, destinations)
+    np.testing.assert_array_equal(xp.to_numpy(got_ids), expected)
+    np.testing.assert_array_equal(xp.to_numpy(got_ids), xp.to_numpy(all_ids))
+    np.testing.assert_array_equal(
+        xp.to_numpy(got_positions), xp.to_numpy(all_positions)
+    )
+
+
+def test_a_row_beyond_the_neighbours_takes_the_all_rank_path() -> None:
+    # rank 0 sends one row two ranks away (not a neighbour on a ring of 5 or more
+    # ranks); every rank must then fall back, and still get the same rows
+    ids = rank * 100 + np.arange(4)
+    destinations = np.full(4, (rank + 1) % size)
+    if rank == 0:
+        destinations[0] = 2 % size
+    (got,) = mpa.migrate(destinations, ids, neighbours=_ring(rank))
+    np.testing.assert_array_equal(xp.to_numpy(got), _expected(ids, destinations))
+
+
+def test_neighbours_with_nothing_to_send() -> None:
+    (got,) = mpa.migrate(
+        np.zeros(0, dtype=int), np.zeros((0, 3)), neighbours=_ring(rank)
+    )
+    assert got.shape[0] == 0
+
+
+def test_bad_neighbours() -> None:
+    if size == 1:
+        pytest.skip("one rank returns before the neighbours are used")
+    with pytest.raises(ValueError, match="neighbours must be ranks"):
+        mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[size])

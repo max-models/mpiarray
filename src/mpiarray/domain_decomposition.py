@@ -103,6 +103,15 @@ class _BoundPositionDecomposition:
         """Return which positions this rank owns (see ``DomainDecomposition.owned_mask``)."""
         return self._decomposition.owned_mask(positions, *self._grid, layout=layout)
 
+    @property
+    def neighbours(self) -> tuple[int, ...]:
+        """Return the ranks whose blocks touch this one (see ``DomainDecomposition.adjacent_ranks``).
+
+        What `mpiarray.migrate` takes as ``neighbours``: a position that moved by
+        less than a block lands on one of them.
+        """
+        return self._decomposition.adjacent_ranks
+
 
 @method(
     equations={
@@ -924,6 +933,34 @@ class DomainDecomposition:
     def neighbour_ranks(self) -> list[tuple[int, int]]:
         """Return neighboring MPI ranks."""
         return self._neighbour_ranks
+
+    @property
+    def adjacent_ranks(self) -> tuple[int, ...]:
+        """Return the other ranks whose blocks touch this rank's, also at an edge or a corner.
+
+        The blocks at process coordinates that differ from this rank's by at
+        most one on every axis (wrapped on a periodic axis, cut off at a bounded
+        one): up to 2 in 1D, 8 in 2D and 26 in 3D, fewer on a short axis where
+        both sides are the same block. Sorted, without this rank; empty when no
+        axis is decomposed (every rank holds everything).
+        """
+        if self.replicated:
+            return ()
+        coord = self.proc_coord
+        found = set()
+        for offset in np.ndindex(*([3] * self.ndim)):
+            other = []
+            for axis, step in enumerate(offset):
+                c, n = coord[axis] + step - 1, self.proc_sizes[axis]
+                if self.periodic[axis]:
+                    c %= n
+                elif not 0 <= c < n:
+                    break
+                other.append(c)
+            else:
+                found.add(self.rank_from_proc_coord(tuple(other)))
+        found.discard(self.mpi_rank)
+        return tuple(sorted(found))
 
     @property
     def periodic(self) -> tuple[bool, ...]:
