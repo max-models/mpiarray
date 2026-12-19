@@ -58,7 +58,23 @@ def _expected(ids: np.ndarray, destinations: np.ndarray) -> np.ndarray:
     return np.concatenate([i[d == rank] for i, d in sent])
 
 
-def test_neighbour_rows_equal_the_all_rank_path() -> None:
+def _paths(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Record, per call of ``migrate``, whether it took the neighbour path."""
+    from mpiarray import points
+
+    taken: list[bool] = []
+    original = points._exchange
+
+    def recording(*args, neighbour):
+        taken.append(neighbour)
+        return original(*args, neighbour=neighbour)
+
+    monkeypatch.setattr(points, "_exchange", recording)
+    return taken
+
+
+def test_neighbour_rows_equal_the_all_rank_path(monkeypatch) -> None:
+    taken = _paths(monkeypatch)
     rng = np.random.default_rng(7 + rank)
     count = 30 + 5 * rank
     ids = rank * 1000 + np.arange(count)
@@ -68,6 +84,7 @@ def test_neighbour_rows_equal_the_all_rank_path() -> None:
         destinations, ids, positions, neighbours=_ring(rank)
     )
     all_ids, all_positions = mpa.migrate(destinations, ids, positions)
+    assert taken == ([True, False] if size > 1 else [])
     expected = _expected(ids, destinations)
     np.testing.assert_array_equal(xp.to_numpy(got_ids), expected)
     np.testing.assert_array_equal(xp.to_numpy(got_ids), xp.to_numpy(all_ids))
@@ -76,14 +93,18 @@ def test_neighbour_rows_equal_the_all_rank_path() -> None:
     )
 
 
-def test_a_row_beyond_the_neighbours_takes_the_all_rank_path() -> None:
-    # rank 0 sends one row two ranks away (not a neighbour on a ring of 5 or more
-    # ranks); every rank must then fall back, and still get the same rows
+def test_a_row_beyond_the_neighbours_takes_the_all_rank_path(monkeypatch) -> None:
+    # rank 0 sends one row two ranks away, not a neighbour on a ring of 5 or more
+    # ranks: every rank then falls back to the all-rank path and gets the same rows
+    if size < 5:
+        pytest.skip("on fewer than five ranks every rank is a ring neighbour")
+    taken = _paths(monkeypatch)
     ids = rank * 100 + np.arange(4)
     destinations = np.full(4, (rank + 1) % size)
     if rank == 0:
-        destinations[0] = 2 % size
+        destinations[0] = 2
     (got,) = mpa.migrate(destinations, ids, neighbours=_ring(rank))
+    assert taken == [False]
     np.testing.assert_array_equal(xp.to_numpy(got), _expected(ids, destinations))
 
 
