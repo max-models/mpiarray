@@ -112,3 +112,18 @@ def test_neighbours_that_change_on_some_ranks_only() -> None:
             neighbours.append(2 % size if rank == 0 else 0)
         (got,) = mpa.migrate(destinations, ids, neighbours=neighbours)
         np.testing.assert_array_equal(xp.to_numpy(got), _expected(ids, destinations))
+
+
+def test_neighbours_that_change_back_and_forth_on_some_ranks() -> None:
+    # all ranks neighbours, then a chain where only the end ranks lose neighbours,
+    # then all again: a rank whose neighbours never change must still use the graph
+    # its partners use (the case of picnic's cases on 3 ranks)
+    if size < 3:
+        pytest.skip("needs three ranks")
+    everyone = [r for r in range(size) if r != rank]
+    chain = [r for r in (rank - 1, rank + 1) if 0 <= r < size]
+    ids = rank * 10 + np.arange(2)
+    for neighbours in (everyone, chain, everyone, chain):
+        destinations = np.array([chain[0]] * 2)
+        (got,) = mpa.migrate(destinations, ids, neighbours=neighbours)
+        np.testing.assert_array_equal(xp.to_numpy(got), _expected(ids, destinations))

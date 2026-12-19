@@ -20,23 +20,29 @@ import scope_profiler as sp
 from mpiarray._mpi import MPI, Comm, check_collective, default_comm
 from mpiarray._profiling import PROFILE_TAGS
 
-# The graph communicators of `migrate`, per communicator and neighbour list; the
-# communicator is kept with its graph so that a new one at a reused id is not matched.
-_GRAPHS: dict[tuple[int, tuple[int, ...]], tuple[Any, Any]] = {}
+# The graph communicator `migrate` used last, per communicator: (communicator,
+# neighbours, graph). One per communicator, so all ranks always use graphs of the
+# same creation: when the neighbours change on any rank, every rank makes a new one.
+_GRAPHS: dict[int, tuple[Any, tuple[int, ...], Any]] = {}
 
 
 def _neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
-    """Return the cached graph communicator joining this rank to ``neighbours``, or None."""
-    cached = _GRAPHS.get((id(comm), neighbours))
-    return cached[1] if cached is not None and cached[0] is comm else None
+    """Return the current graph communicator of ``comm`` if it joins ``neighbours``, else None."""
+    cached = _GRAPHS.get(id(comm))
+    if cached is None or cached[0] is not comm or cached[1] != neighbours:
+        return None
+    return cached[2]
 
 
 def _create_neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
-    """Create and cache the graph communicator of ``neighbours``; collective on ``comm``."""
+    """Make the graph communicator of ``neighbours`` the current one; collective on ``comm``."""
     graph = comm.Create_dist_graph_adjacent(
         list(neighbours), list(neighbours), reorder=False
     )
-    _GRAPHS[(id(comm), neighbours)] = (comm, graph)
+    old = _GRAPHS.get(id(comm))
+    _GRAPHS[id(comm)] = (comm, neighbours, graph)
+    if old is not None and old[0] is comm:
+        old[2].Free()
     return graph
 
 
@@ -90,9 +96,9 @@ def migrate(
     With ``neighbours``, the ranks this rank's rows usually go to (and that
     usually send to it, so the relation must be symmetric: ``a`` lists ``b``
     exactly when ``b`` lists ``a``; this rank itself is always included), the
-    rows travel between neighbours only:
-    a graph communicator over these edges (built on the first call, then
-    cached) and ``Neighbor_alltoall`` of the counts and ``Neighbor_alltoallv``
+    rows travel between neighbours only: a graph communicator over these
+    edges (built on the first call, then kept until the neighbours change on
+    any rank), ``Neighbor_alltoall`` of the counts and ``Neighbor_alltoallv``
     of the rows, so a rank talks to a few ranks however many there are. One
     small ``Allreduce`` per call checks that every destination is a neighbour;
     when a row goes farther on any rank, all ranks take the all-rank path for
