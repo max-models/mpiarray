@@ -61,6 +61,10 @@ class PositionDecomposition(Protocol):
         """Return a boolean array: which positions this rank owns."""
         ...
 
+    def owned_bounds(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return the per-axis (lower, upper, last) bounds of `owned_mask`."""
+        ...
+
 
 class _BoundPositionDecomposition:
     """A `DomainDecomposition` with the grid bounds bound in."""
