@@ -264,14 +264,13 @@ class IndexPlan:
                         error = message
         if error is None:
             assert columns
-            if n and (
-                min(source_rows.min(), columns["target_rank"].min()) < 0
-                or max(source_rows.max(), columns["target_rank"].max()) >= size
-            ):
-                error = (
-                    f"a rank of the rows is outside the communicator of {size} ranks"
-                )
-            elif any(
+            if n:
+                target_column = columns["target_rank"]
+                low = min(int(source_rows.min()), int(target_column.min()))
+                high = max(int(source_rows.max()), int(target_column.max()))
+                if low < 0 or high >= size:
+                    error = f"a rank of the rows is outside the communicator of {size} ranks"
+            if error is None and any(
                 column.size and column.min() < 0
                 for name, column in columns.items()
                 if name != "target_rank"
