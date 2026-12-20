@@ -30,10 +30,14 @@ import cunumpy as xp
 import numpy as np
 import scope_profiler as sp
 
-from mpiarray._mpi import check_collective, default_comm
+from mpiarray._mpi import MPI, check_collective, default_comm
 from mpiarray._profiling import PROFILE_TAGS
+from mpiarray.points import _create_neighbour_graph, _neighbour_graph
 
 _MODES = ("set", "add")
+
+#: Peers up to which a graph is used even when every rank talks to every other.
+_FEW_PEERS = 8
 
 
 def _rows(name: str, value: Any, size: int | None) -> np.ndarray:
@@ -114,6 +118,36 @@ def _flat(array: Any, kind: str, number: int) -> Any:
     return array.reshape(-1)
 
 
+def _peer_spec(
+    counts: np.ndarray, peers: tuple[int, ...]
+) -> tuple[list[int], list[int]]:
+    """Counts and offsets of the rows for the ``peers``, in their sorted order."""
+    values = [int(counts[q]) for q in peers]
+    offsets: list[int] = []
+    total = 0
+    for value in values:
+        offsets.append(total)
+        total += value
+    return values, offsets
+
+
+def _exchange(
+    comm: Any,
+    graph: Any,
+    sendbuf: Any,
+    recvbuf: Any,
+    send_spec: tuple[list[int], list[int]] | tuple[np.ndarray, np.ndarray],
+    receive_spec: tuple[list[int], list[int]] | tuple[np.ndarray, np.ndarray],
+    *,
+    neighbour: bool,
+) -> None:
+    """Exchange the packed buffers on the neighbour graph or over all ranks."""
+    if neighbour:
+        graph.Neighbor_alltoallv([sendbuf, send_spec], [recvbuf, receive_spec])
+    else:
+        comm.Alltoallv([sendbuf, send_spec], [recvbuf, receive_spec])
+
+
 class IndexPlan:
     """Move elements between flat arrays on the ranks of ``comm``, by index, again and again.
 
@@ -129,7 +163,17 @@ class IndexPlan:
     the whole pattern): a rank keeps the rows it sends or receives. The rows
     between two ranks must be in the same order on both; with all rows on
     every rank they are. Nothing is sent to build the plan except one
-    ``alltoall`` of the counts, which checks that the ranks agree.
+    ``alltoall`` of the counts, which checks that the ranks agree, and one
+    ``allgather`` of the error and the number of peers of every rank.
+
+    When every rank's rows go to a few ranks (at most eight peers, or a strict
+    subset of the other ranks when there are more), the plan exchanges on a
+    graph communicator made of its peers, shared with `mpiarray.migrate` (one
+    current graph per communicator, built collectively on the first execute and
+    rebuilt when another plan or migration changes it): one ``Neighbor_alltoallv``.
+    Otherwise it uses ``Alltoallv`` over all ranks. With ``neighbours``, rows
+    going beyond them make every rank take the all-rank path. `uses_neighbours`
+    says which path the plan takes.
 
     In ``mode="set"`` an element is written once (a target index appears in one
     row); in ``mode="add"`` the values of the rows with the same target are
@@ -146,10 +190,14 @@ class IndexPlan:
         target_index: The flat index in that array.
         mode: ``"set"`` or ``"add"``.
         comm: The communicator of the ranks.
+        neighbours: The ranks rows usually go to (a sequence of ints), or
+            ``None`` (the default): the active peers of the rows. With
+            ``neighbours``, a row to a rank outside the list makes every rank
+            take the all-rank path.
 
     Raises:
-        ValueError: If the columns differ in length, a rank is outside
-            ``comm``, an index or array number is negative, the mode is
+        ValueError: If the columns differ in length, a rank or a neighbour is
+            outside ``comm``, an index or array number is negative, the mode is
             unknown, or (on every rank) two ranks disagree on the rows between
             them.
     """
@@ -165,14 +213,20 @@ class IndexPlan:
         *,
         mode: str = "set",
         comm: Any = None,
+        neighbours: Any = None,
     ) -> None:
-        """Keep this rank's rows; collective (one ``alltoall`` of counts)."""
+        """Keep this rank's rows; collective (counts ``alltoall``, peers ``allgather``)."""
         if mode not in _MODES:
             raise ValueError(f"mode must be one of {_MODES}, got {mode!r}")
         self.mode = mode
         self._comm = default_comm() if comm is None else comm
         size = self._size = self._comm.Get_size()
         rank = self._comm.Get_rank()
+        peers: tuple[int, ...] = ()
+        self._peers = peers
+        self._use_neighbours = False
+        self._send_neighbour: tuple[list[int], list[int]] = ([], [])
+        self._receive_neighbour: tuple[list[int], list[int]] = ([], [])
         source_rank = _rows("source_rank", source_rank, None)
         n = source_rank.size
         columns = {
@@ -183,12 +237,24 @@ class IndexPlan:
             "target_index": _rows("target_index", target_index, n),
         }
         error = None
-        if n and (
-            min(source_rank.min(), columns["target_rank"].min()) < 0
-            or max(source_rank.max(), columns["target_rank"].max()) >= size
+        allowed: set[int] | None = None
+        if neighbours is not None:
+            try:
+                allowed = {int(r) for r in neighbours} - {rank}
+            except (TypeError, ValueError):
+                error = "neighbours must be ranks between 0 and " + str(size - 1)
+            if error is None and any(r < 0 or r >= size for r in allowed or ()):
+                error = "neighbours must be ranks between 0 and " + str(size - 1)
+        if (
+            error is None
+            and n
+            and (
+                min(source_rank.min(), columns["target_rank"].min()) < 0
+                or max(source_rank.max(), columns["target_rank"].max()) >= size
+            )
         ):
             error = f"a rank of the rows is outside the communicator of {size} ranks"
-        elif any(
+        elif error is None and any(
             column.size and column.min() < 0
             for name, column in columns.items()
             if name != "target_rank"
@@ -220,21 +286,39 @@ class IndexPlan:
                 )
                 self._num_local = int(np.count_nonzero(local))
                 counts = self._send.counts.tolist()
+                peers = tuple(
+                    int(q)
+                    for q in np.flatnonzero(self._send.counts + self._receive.counts)
+                )
+                degree = len(peers)
+                beyond = allowed is not None and any(q not in allowed for q in peers)
             else:
                 counts = [-1] * size
+                degree = 0
+                beyond = False
             disagree = "the ranks disagree on the rows between them"
             problem = error
             if size > 1:
                 theirs = self._comm.alltoall(counts)
                 if error is None and theirs != self._receive.counts.tolist():
                     problem = disagree
-                problems = self._comm.allgather(problem)
+                gathered = self._comm.allgather((problem, degree, beyond))
             else:
-                problems = [problem]
+                gathered = [(problem, degree, beyond)]
+            problems = [item[0] for item in gathered]
+            degrees = [int(item[1]) for item in gathered]
+            beyond_any = any(item[2] for item in gathered)
         # an error of a rank's own rows first: it makes the counts disagree elsewhere
         errors = sorted({p for p in problems if p}, key=lambda p: p == disagree)
         if errors:
             raise ValueError(errors[0])
+        self._peers = peers
+        self._send_neighbour = _peer_spec(self._send.counts, peers)
+        self._receive_neighbour = _peer_spec(self._receive.counts, peers)
+        most = max(degrees, default=0)
+        few = 0 < most <= _FEW_PEERS or 0 < most < size - 1
+        chosen = neighbours is not None or few
+        self._use_neighbours = bool(size > 1 and chosen and not beyond_any)
 
     @property
     def num_sent(self) -> int:
@@ -251,11 +335,30 @@ class IndexPlan:
         """Elements copied within this rank per `execute`."""
         return self._num_local
 
+    @property
+    def uses_neighbours(self) -> bool:
+        """Whether the plan exchanges on the peer graph (else over all ranks)."""
+        return self._use_neighbours
+
     def _write(self, target: Any, index: Any, values: Any) -> None:
         if self.mode == "set":
             target[index] = values
         else:
             xp.add.at(target, index, values)
+
+    def _graph(self) -> Any:
+        """The current graph communicator of the peers, rebuilding it together.
+
+        The graph is shared with `mpiarray.migrate` (one current graph per
+        communicator); a rank without the graph for its peers makes every rank
+        build theirs again, so no rank waits on two different creations.
+        """
+        graph = _neighbour_graph(self._comm, self._peers)
+        flag = np.array([1 if graph is None else 0], np.int32)
+        self._comm.Allreduce(MPI.IN_PLACE, flag, op=MPI.MAX)
+        if flag[0]:
+            graph = _create_neighbour_graph(self._comm, self._peers)
+        return graph
 
     @sp.profile("mpiarray.IndexPlan.execute", tags=PROFILE_TAGS)
     def execute(self, sources: Sequence[Any], targets: Sequence[Any]) -> None:
@@ -285,11 +388,27 @@ class IndexPlan:
                 send[place] = flat_sources[number][index]
             receive = xp.empty(self.num_received, dtype=dtype)
             check_collective(self._comm, "index plan")
+            graph = self._graph() if self._use_neighbours else None
+            send_spec = (
+                self._send_neighbour
+                if self._use_neighbours
+                else (self._send.counts, self._send.offsets)
+            )
+            receive_spec = (
+                self._receive_neighbour
+                if self._use_neighbours
+                else (self._receive.counts, self._receive.offsets)
+            )
             receiving = xp.mpi.mpi_buffer(receive, send=False, recv=True)
             with xp.mpi.mpi_buffer(send) as sendbuf, receiving as recvbuf:
-                self._comm.Alltoallv(
-                    [sendbuf, (self._send.counts, self._send.offsets)],
-                    [recvbuf, (self._receive.counts, self._receive.offsets)],
+                _exchange(
+                    self._comm,
+                    graph,
+                    sendbuf,
+                    recvbuf,
+                    send_spec,
+                    receive_spec,
+                    neighbour=self._use_neighbours,
                 )
         for target, index, values in local:
             self._write(flat_targets[target], index, values)

@@ -52,6 +52,7 @@ def test_elements_go_around_the_ring_with_all_rows_on_every_rank() -> None:
     data = xp.asarray(values(RANK))
     plan.execute([data], [data])
     np.testing.assert_array_equal(xp.to_numpy(data), ring_expected(RANK))
+    assert plan.uses_neighbours == (SIZE > 1)
     assert plan.num_sent + plan.num_local == 4
     assert plan.num_received + plan.num_local == 4
     assert plan.num_local == (4 if SIZE == 1 else 0)
@@ -151,3 +152,162 @@ def test_ranks_that_disagree_on_their_rows_are_refused() -> None:
         rows = tuple(np.append(column, column[0]) for column in rows)
     with pytest.raises(ValueError, match="disagree"):
         IndexPlan(*rows)
+
+
+def _paths(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Record, per call of ``IndexPlan.execute``, whether it took the neighbour path."""
+    from mpiarray import index_plan
+
+    taken: list[bool] = []
+    original = index_plan._exchange
+
+    def recording(comm, graph, sendbuf, recvbuf, send_spec, receive_spec, *, neighbour):
+        taken.append(neighbour)
+        return original(
+            comm,
+            graph,
+            sendbuf,
+            recvbuf,
+            send_spec,
+            receive_spec,
+            neighbour=neighbour,
+        )
+
+    monkeypatch.setattr(index_plan, "_exchange", recording)
+    return taken
+
+
+def test_ring_rows_use_neighbours_and_give_what_the_all_rank_path_gives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    taken = _paths(monkeypatch)
+    plan = IndexPlan(*ring_rows())
+    assert plan.uses_neighbours == (SIZE > 1)
+    data = xp.asarray(values(RANK))
+    plan.execute([data], [data])
+    np.testing.assert_array_equal(xp.to_numpy(data), ring_expected(RANK))
+    assert taken == ([True] if SIZE > 1 else [])
+    # the same rows on the all-rank path give the same arrays
+    all_rank = IndexPlan(*ring_rows(), neighbours=[])
+    assert not all_rank.uses_neighbours
+    other = xp.asarray(values(RANK))
+    all_rank.execute([other], [other])
+    np.testing.assert_array_equal(xp.to_numpy(other), ring_expected(RANK))
+    assert taken == ([True, False] if SIZE > 1 else [])
+
+
+@pytest.mark.skipif(SIZE < 3, reason="needs at least three ranks")
+def test_a_plan_with_an_idle_rank_uses_neighbours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # only rank 0 sends one row to rank 1: ranks 2 and up have no rows
+    source = np.array([0], dtype=np.int64)
+    target = np.array([1], dtype=np.int64)
+    index = np.array([0], dtype=np.int64)
+    mine = (source == RANK) | (target == RANK)
+    taken = _paths(monkeypatch)
+    plan = IndexPlan(
+        source[mine],
+        np.zeros(int(mine.sum()), dtype=np.int64),
+        index[mine],
+        target[mine],
+        np.zeros(int(mine.sum()), dtype=np.int64),
+        np.full(int(mine.sum()), 2, dtype=np.int64),
+    )
+    assert plan.uses_neighbours
+    data = xp.asarray(values(RANK))
+    plan.execute([data], [data])
+    assert taken == [True]
+    expected = values(RANK)
+    if RANK == 1:
+        expected[2] = values(0)[0]
+    np.testing.assert_array_equal(xp.to_numpy(data), expected)
+
+
+@pytest.mark.skipif(SIZE < 2, reason="needs two ranks")
+def test_an_input_error_on_one_rank_raises_on_every_rank() -> None:
+    rows = ring_rows()
+    mine = (rows[0] == RANK) | (rows[3] == RANK)
+    columns = [x[mine] for x in rows]
+    if RANK == 0:  # an invalid destination on rank 0 only
+        columns = [
+            np.append(x, value)
+            for x, value in zip(columns, (0, 0, 0, SIZE, 0, 0), strict=True)
+        ]
+    with pytest.raises(ValueError, match="outside the communicator"):
+        IndexPlan(*columns)
+
+
+@pytest.mark.skipif(SIZE < 2, reason="needs two ranks")
+def test_all_to_all_takes_all_rank_path_when_not_few(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mpiarray import index_plan
+
+    monkeypatch.setattr(index_plan, "_FEW_PEERS", 0)
+    taken = _paths(monkeypatch)
+    sources = np.repeat(np.arange(SIZE), SIZE)
+    targets = np.tile(np.arange(SIZE), SIZE)
+    zeros = np.zeros_like(sources)
+    plan = IndexPlan(sources, zeros, zeros, targets, zeros, zeros, mode="add")
+    assert not plan.uses_neighbours
+    data = xp.asarray(values(RANK))
+    plan.execute([data], [data])
+    assert taken == [False]
+    expected = values(RANK)
+    expected[0] += sum(values(r)[0] for r in range(SIZE))
+    np.testing.assert_allclose(xp.to_numpy(data), expected)
+
+
+@pytest.mark.skipif(SIZE < 2, reason="needs two ranks")
+def test_explicit_neighbours_are_used_and_a_far_row_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mpiarray import index_plan
+
+    monkeypatch.setattr(index_plan, "_FEW_PEERS", 0)
+    taken = _paths(monkeypatch)
+    ring = [(RANK - 1) % SIZE, (RANK + 1) % SIZE]
+    sources = np.repeat(np.arange(SIZE), SIZE)
+    targets = np.tile(np.arange(SIZE), SIZE)
+    zeros = np.zeros_like(sources)
+    plan = IndexPlan(
+        sources,
+        zeros,
+        zeros,
+        targets,
+        zeros,
+        zeros,
+        mode="add",
+        neighbours=[r for r in range(SIZE) if r != RANK],
+    )
+    assert plan.uses_neighbours
+    data = xp.asarray(values(RANK))
+    plan.execute([data], [data])
+    assert taken == [True]
+    expected = values(RANK)
+    expected[0] += sum(values(r)[0] for r in range(SIZE))
+    np.testing.assert_allclose(xp.to_numpy(data), expected)
+
+    if SIZE >= 4:
+        # an extra row from rank 0 to rank 2, beyond rank 0's ring neighbours
+        rows = tuple(
+            np.append(column, value)
+            for column, value in zip(ring_rows(), (0, 0, 0, 2, 0, 2), strict=True)
+        )
+        # rank 2 accepts rank 0, so only rank 0 goes beyond its neighbours
+        allowed = ring + ([0] if RANK == 2 else [])
+        far = IndexPlan(*rows, neighbours=allowed)
+        assert not far.uses_neighbours
+        data = xp.asarray(values(RANK))
+        far.execute([data], [data])
+        assert taken == [True, False]
+        expected = ring_expected(RANK)
+        if RANK == 2:
+            expected[2] = values(0)[0]
+        np.testing.assert_array_equal(xp.to_numpy(data), expected)
+
+
+def test_bad_neighbours_raise_on_every_rank() -> None:
+    with pytest.raises(ValueError, match="neighbours must be ranks"):
+        IndexPlan(*ring_rows(), neighbours=[SIZE])
