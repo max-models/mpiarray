@@ -116,10 +116,39 @@ def test_neighbours_with_nothing_to_send() -> None:
 
 
 def test_bad_neighbours() -> None:
-    if size == 1:
-        pytest.skip("one rank returns before the neighbours are used")
     with pytest.raises(ValueError, match="neighbours must be ranks"):
         mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[size])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        ("neighbours", "neighbours must be ranks"),
+        ("destinations", "destinations must be ranks"),
+        ("rows", "one row per destination"),
+    ],
+)
+def test_an_input_error_on_one_rank_raises_on_every_rank(bad: tuple[str, str]) -> None:
+    # with neighbours, the ranks share an error flag in the call's one reduction, so
+    # the ranks without the error raise too instead of hanging in a collective
+    if size == 1:
+        pytest.skip("needs a second rank")
+    kind, message = bad
+    neighbours = _ring(rank)
+    destinations = np.full(2, (rank + 1) % size)
+    values = np.zeros(2)
+    if rank == 0:
+        if kind == "neighbours":
+            neighbours = [*neighbours, size]
+        elif kind == "destinations":
+            destinations = np.array([size, 0])
+        else:
+            values = np.zeros(3)
+    match = message if rank == 0 else "an input error on another rank"
+    with pytest.raises(ValueError, match=match):
+        mpa.migrate(destinations, values, neighbours=neighbours)
+    (got,) = mpa.migrate(destinations[:0], values[:0], neighbours=_ring(rank))
+    assert got.shape == (0,)  # the ranks still agree after the error
 
 
 def test_neighbours_that_change_on_some_ranks_only() -> None:

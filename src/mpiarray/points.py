@@ -79,6 +79,20 @@ def _exchange(
     return tuple(received)
 
 
+def _input_problem(destinations: Any, arrays: tuple[Any, ...]) -> str | None:
+    """What is wrong with the shapes of ``migrate``'s inputs, or ``None``."""
+    if destinations.ndim != 1:
+        return "destinations must be a 1-D array of ranks"
+    count = int(destinations.shape[0])
+    for array in arrays:
+        if array.shape[:1] != (count,):
+            return (
+                f"an array of shape {tuple(array.shape)} does not have one row per "
+                f"destination ({count})"
+            )
+    return None
+
+
 @sp.profile("mpiarray.migrate", tags=PROFILE_TAGS)
 def migrate(
     destinations: Any,
@@ -118,44 +132,53 @@ def migrate(
         backend's arrays.
 
     Raises:
-        ValueError: If a destination is not a rank, or an array does not have
-            one row per destination.
+        ValueError: If a destination or a neighbour is not a rank, or an array
+            does not have one row per destination. With ``neighbours``, an
+            error on any rank raises on every rank.
     """
     comm = default_comm() if comm is None else comm
     size = comm.Get_size()
     destinations = xp.asarray(destinations)
     arrays = tuple(xp.asarray(array) for array in arrays)  # on the backend's device
-    count = int(destinations.shape[0]) if destinations.ndim else 0
-    if destinations.ndim != 1:
-        raise ValueError("destinations must be a 1-D array of ranks")
-    for array in arrays:
-        if array.shape[:1] != (count,):
-            raise ValueError(
-                f"an array of shape {tuple(array.shape)} does not have one row per "
-                f"destination ({count})",
-            )
-    host = xp.to_numpy(destinations).astype(np.int64)
-    if bool((host < 0).any() or (host >= size).any()):
-        raise ValueError(f"destinations must be ranks between 0 and {size - 1}")
+    problem = _input_problem(destinations, arrays)
+    host = np.zeros(0, dtype=np.int64)
+    if problem is None:
+        host = xp.to_numpy(destinations).astype(np.int64)
+        if bool((host < 0).any() or (host >= size).any()):
+            problem = f"destinations must be ranks between 0 and {size - 1}"
+    peers: tuple[int, ...] = ()
+    if neighbours is not None:
+        # this rank is one of its own peers, so rows it keeps need no other path
+        peers = tuple(sorted({int(r) for r in neighbours} | {comm.Get_rank()}))
+        if problem is None and (peers[0] < 0 or peers[-1] >= size):
+            problem = f"neighbours must be ranks between 0 and {size - 1}"
+    if problem is not None and (neighbours is None or size == 1):
+        raise ValueError(problem)
     if size == 1:
         return tuple(array.copy() for array in arrays)
 
     order = np.argsort(host, kind="stable")
     check_collective(comm, "migrate")
     if neighbours is not None:
-        # this rank is one of its own peers, so rows it keeps need no other path
-        peers = tuple(sorted({int(r) for r in neighbours} | {comm.Get_rank()}))
-        if peers[0] < 0 or peers[-1] >= size:
-            raise ValueError(f"neighbours must be ranks between 0 and {size - 1}")
-        graph = _neighbour_graph(comm, peers)
+        graph = None if problem else _neighbour_graph(comm, peers)
         ranks = np.asarray(peers, dtype=np.int64)
         index = np.minimum(np.searchsorted(ranks, host), len(peers) - 1)
         inside = bool((ranks[index] == host).all())
-        # one reduction decides both: a row goes beyond the neighbours somewhere,
-        # and a rank has no graph for its neighbours yet (all ranks then create theirs
-        # together, as creating one is collective)
-        flags = np.array([0 if inside else 1, 1 if graph is None else 0], np.int32)
+        # one reduction decides all three: a row goes beyond the neighbours
+        # somewhere, a rank has no graph for its neighbours yet (all ranks then
+        # create theirs together, as creating one is collective), and a rank found
+        # an input error (all ranks then raise, instead of the others hanging)
+        flags = np.array(
+            [
+                0 if inside else 1,
+                1 if graph is None else 0,
+                0 if problem is None else 1,
+            ],
+            np.int32,
+        )
         comm.Allreduce(MPI.IN_PLACE, flags, op=MPI.MAX)
+        if flags[2]:
+            raise ValueError(problem or "migrate: an input error on another rank")
         far = flags[:1]
         if flags[1] or graph is None:
             graph = _create_neighbour_graph(comm, peers)

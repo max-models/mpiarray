@@ -20,6 +20,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `migrate(..., neighbours=...)` exchanges rows with the neighbour ranks only (a graph
+  communicator, `Neighbor_alltoall` and `Neighbor_alltoallv`), and with every rank in a call
+  where a row goes farther; `DomainDecomposition.adjacent_ranks` gives the neighbours. With
+  `neighbours`, an input error on some ranks raises on every rank instead of leaving the
+  others waiting.
 - `CopyPlan` packs and unpacks with one gather and one scatter per array (flat storage
   indices found when the plan is built; where target boxes overlap only the last copy's write
   is kept) instead of one slice per piece, and lays out its pieces with array operations: on
