@@ -227,7 +227,7 @@ class IndexPlan:
         self._receive_neighbour: tuple[list[int], list[int]] = ([], [])
         has_neighbours = neighbours is not None
         error: str | None = None
-        source_rows = np.zeros(0, dtype=np.int64)
+        source_rows: np.ndarray = np.zeros(0, dtype=np.int64)
         n = 0
         columns: dict[str, np.ndarray] = {}
         try:
