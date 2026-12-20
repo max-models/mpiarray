@@ -61,6 +61,10 @@ class PositionDecomposition(Protocol):
         """Return a boolean array: which positions this rank owns."""
         ...
 
+    def owned_bounds(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return the per-axis (lower, upper, last) bounds of `owned_mask`."""
+        ...
+
 
 class _BoundPositionDecomposition:
     """A `DomainDecomposition` with the grid bounds bound in."""
@@ -111,6 +115,41 @@ class _BoundPositionDecomposition:
         less than a block lands on one of them.
         """
         return self._decomposition.adjacent_ranks
+
+    def owned_bounds(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return ``(lower, upper, last)`` for a branch-free ``owned_mask`` test.
+
+        One entry per axis: a position ``x`` on axis ``d`` is owned along that
+        axis when ``not (x < lower[d])`` and (``last[d]`` or ``x < upper[d]``).
+        With ``lower`` -inf where the first block owns everything below and
+        ``upper`` +inf (``last`` 1) where the last block owns everything above,
+        this is exactly `owned_mask`, including out-of-range positions and NaN
+        (owned only along a last block). All axes together give
+        ``owned_mask(positions)``; kernels compare the rows directly with these
+        bounds instead of a pass in Python.
+        """
+        lower_bound, upper_bound, num_gridpoints = self._grid
+        ndim = len(lower_bound)
+        lower = np.full(ndim, -np.inf)
+        upper = np.full(ndim, np.inf)
+        last = np.ones(ndim, dtype=np.int64)
+        decomposition = self._decomposition
+        for dim, num_procs in enumerate(decomposition.proc_sizes):
+            if num_procs == 1 or decomposition.replicated:
+                continue
+            edges = decomposition.subdomain_edges(
+                dim,
+                float(lower_bound[dim]),
+                float(upper_bound[dim]),
+                int(num_gridpoints[dim]),
+            )
+            coord = decomposition.proc_coord[dim]
+            if coord > 0:
+                lower[dim] = edges[coord]
+            if coord < num_procs - 1:
+                upper[dim] = edges[coord + 1]
+                last[dim] = 0
+        return lower, upper, last
 
 
 @method(

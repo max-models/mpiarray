@@ -7,6 +7,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `_BoundPositionDecomposition.owned_bounds()`: the per-axis `(lower, upper, last)` bounds
+  of the same ownership test as `owned_mask`, for kernels that test each marker's position
+  without a pass in Python (including out-of-range values and NaN on the last block).
 - `Grid.from_params(params, periodic, comm=..., domain_decomposition=..., num_ghost_points=...)`:
   the grid a parameter group declares (`mpiarray.grid.GridParams`, a protocol that
   plasma-params' `UniformGrid` satisfies), periodic along flags or the field conditions'

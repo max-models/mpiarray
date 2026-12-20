@@ -482,6 +482,34 @@ def test_subdomain_boxes_tile_the_domain(
             assert np.any(overlap <= 0), f"ranks {a} and {b} overlap"
 
 
+@pytest.mark.parametrize("periodic", [False, True])
+@pytest.mark.parametrize(("size", "decompose", "lower", "upper", "nodes"), GRIDS)
+def test_owned_bounds_agree_with_owned_mask(
+    size, decompose, lower, upper, nodes, periodic
+) -> None:
+    """The per-axis bounds give exactly the mask for every point, including NaN."""
+    rng = np.random.default_rng(4)
+    points = rng.uniform(
+        np.array(lower)[:, None] - 0.2,
+        np.array(upper)[:, None] + 0.2,
+        (len(lower), 300),
+    )
+    points[:, :4] = np.nan
+    args = (lower, upper, nodes)
+    for rank in range(size):
+        preview = DomainDecomposition.preview(
+            size, decompose=decompose, periodic=[periodic] * len(decompose), rank=rank
+        )
+        bound = preview.position_decomposition(*args)
+        lo, hi, last = bound.owned_bounds()
+        owned = np.ones(points.shape[1], dtype=bool)
+        for dim in range(len(lower)):
+            column = points[dim]
+            owned &= ~(column < lo[dim])
+            owned &= (last[dim] != 0) | (column < hi[dim])
+        assert owned.tolist() == preview.owned_mask(points, *args).tolist()
+
+
 @pytest.mark.parametrize(("size", "decompose", "lower", "upper", "nodes"), GRIDS)
 def test_owner_ranks_agree_with_the_boxes(size, decompose, lower, upper, nodes) -> None:
     """A point inside a rank's box is owned by that rank, and by its mask only."""
