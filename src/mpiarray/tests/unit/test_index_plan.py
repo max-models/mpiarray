@@ -311,3 +311,53 @@ def test_explicit_neighbours_are_used_and_a_far_row_falls_back(
 def test_bad_neighbours_raise_on_every_rank() -> None:
     with pytest.raises(ValueError, match="neighbours must be ranks"):
         IndexPlan(*ring_rows(), neighbours=[SIZE])
+
+
+@pytest.mark.skipif(SIZE < 2, reason="needs two ranks")
+@pytest.mark.parametrize("kind", ["length", "mode"])
+def test_a_bad_constructor_input_on_one_rank_raises_on_every_rank(kind: str) -> None:
+    rows = list(ring_rows())
+    mode = "set"
+    if kind == "length":
+        if RANK == 0:
+            rows[5] = rows[5][:-1]
+        match = "target_index has"
+    else:
+        if RANK == 0:
+            mode = "max"
+        match = "mode must be one of"
+    with pytest.raises(ValueError, match=match):
+        IndexPlan(*rows, mode=mode)
+
+
+@pytest.mark.skipif(SIZE < 2, reason="needs two ranks")
+def test_a_non_contiguous_array_on_one_rank_raises_on_every_rank() -> None:
+    plan = IndexPlan(*ring_rows())
+    data = xp.zeros((N, 2)) if RANK == 0 else xp.asarray(values(RANK))
+    array = data[:, 0] if RANK == 0 else data
+    with pytest.raises(ValueError, match="not C-contiguous|another rank"):
+        plan.execute([array], [array])
+
+
+@pytest.mark.skipif(SIZE < 2, reason="needs two ranks")
+def test_a_missing_source_array_on_one_rank_raises_on_every_rank() -> None:
+    plan = IndexPlan(*ring_rows())
+    data = xp.asarray(values(RANK))
+    sources = [] if RANK == 0 else [data]
+    with pytest.raises(ValueError, match="needs 1 source arrays|another rank"):
+        plan.execute(sources, [data])
+
+
+@pytest.mark.skipif(SIZE < 2, reason="needs two ranks")
+def test_neighbours_must_be_given_on_every_rank_or_on_none() -> None:
+    neighbours = [] if RANK == 0 else None
+    with pytest.raises(
+        ValueError, match="neighbours must be given on every rank or on none"
+    ):
+        IndexPlan(*ring_rows(), neighbours=neighbours)
+
+
+@pytest.mark.parametrize("bad", [[1.9, 0.9], "10", [True, False], 3])
+def test_non_integer_neighbours_are_refused(bad) -> None:
+    with pytest.raises(ValueError, match="neighbours must be ranks"):
+        IndexPlan(*ring_rows(), neighbours=bad)

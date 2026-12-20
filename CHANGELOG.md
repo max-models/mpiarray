@@ -23,6 +23,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `IndexPlan` exchanges on a graph communicator with `Neighbor_alltoallv` when every rank's
+  rows go to a few peers (at most eight, or a strict subset of the other ranks); optional
+  `neighbours=` bounds the peers and a row beyond them takes the all-rank path on every rank,
+  and `uses_neighbours` reports the path. One `Allreduce` per execute checks input errors on
+  every rank and the graph state together.
 - `migrate(..., neighbours=...)` exchanges rows with the neighbour ranks only (a graph
   communicator, `Neighbor_alltoall` and `Neighbor_alltoallv`), and with every rank in a call
   where a row goes farther; `DomainDecomposition.adjacent_ranks` gives the neighbours. With

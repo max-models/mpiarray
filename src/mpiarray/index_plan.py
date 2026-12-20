@@ -216,8 +216,6 @@ class IndexPlan:
         neighbours: Any = None,
     ) -> None:
         """Keep this rank's rows; collective (counts ``alltoall``, peers ``allgather``)."""
-        if mode not in _MODES:
-            raise ValueError(f"mode must be one of {_MODES}, got {mode!r}")
         self.mode = mode
         self._comm = default_comm() if comm is None else comm
         size = self._size = self._comm.Get_size()
@@ -227,44 +225,63 @@ class IndexPlan:
         self._use_neighbours = False
         self._send_neighbour: tuple[list[int], list[int]] = ([], [])
         self._receive_neighbour: tuple[list[int], list[int]] = ([], [])
-        source_rank = _rows("source_rank", source_rank, None)
-        n = source_rank.size
-        columns = {
-            "source_array": _rows("source_array", source_array, n),
-            "source_index": _rows("source_index", source_index, n),
-            "target_rank": _rows("target_rank", target_rank, n),
-            "target_array": _rows("target_array", target_array, n),
-            "target_index": _rows("target_index", target_index, n),
-        }
-        error = None
+        has_neighbours = neighbours is not None
+        error: str | None = None
+        source_rows = np.zeros(0, dtype=np.int64)
+        n = 0
+        columns: dict[str, np.ndarray] = {}
+        try:
+            if mode not in _MODES:
+                raise ValueError(f"mode must be one of {_MODES}, got {mode!r}")
+            source_rows = _rows("source_rank", source_rank, None)
+            n = source_rows.size
+            columns = {
+                "source_array": _rows("source_array", source_array, n),
+                "source_index": _rows("source_index", source_index, n),
+                "target_rank": _rows("target_rank", target_rank, n),
+                "target_array": _rows("target_array", target_array, n),
+                "target_index": _rows("target_index", target_index, n),
+            }
+        except (TypeError, ValueError) as exc:
+            error = str(exc)
         allowed: set[int] | None = None
-        if neighbours is not None:
+        message = f"neighbours must be ranks between 0 and {size - 1}"
+        if error is None and has_neighbours:
             try:
-                allowed = {int(r) for r in neighbours} - {rank}
-            except (TypeError, ValueError):
-                error = "neighbours must be ranks between 0 and " + str(size - 1)
-            if error is None and any(r < 0 or r >= size for r in allowed or ()):
-                error = "neighbours must be ranks between 0 and " + str(size - 1)
-        if (
-            error is None
-            and n
-            and (
-                min(source_rank.min(), columns["target_rank"].min()) < 0
-                or max(source_rank.max(), columns["target_rank"].max()) >= size
-            )
-        ):
-            error = f"a rank of the rows is outside the communicator of {size} ranks"
-        elif error is None and any(
-            column.size and column.min() < 0
-            for name, column in columns.items()
-            if name != "target_rank"
-        ):
-            error = "the array numbers and indices must not be negative"
-        target_rank = columns["target_rank"]
+                given = list(neighbours)
+            except TypeError:
+                error = message
+            else:
+                if any(
+                    isinstance(r, (bool, np.bool_))
+                    or not isinstance(r, (int, np.integer))
+                    for r in given
+                ):
+                    error = message
+                else:
+                    allowed = {int(r) for r in given} - {rank}
+                    if any(r < 0 or r >= size for r in allowed):
+                        error = message
+        if error is None:
+            assert columns
+            if n and (
+                min(source_rows.min(), columns["target_rank"].min()) < 0
+                or max(source_rows.max(), columns["target_rank"].max()) >= size
+            ):
+                error = (
+                    f"a rank of the rows is outside the communicator of {size} ranks"
+                )
+            elif any(
+                column.size and column.min() < 0
+                for name, column in columns.items()
+                if name != "target_rank"
+            ):
+                error = "the array numbers and indices must not be negative"
+        target_rank = columns.get("target_rank", np.zeros(0, dtype=np.int64))
         with sp.region("mpiarray.IndexPlan.plan", tags=PROFILE_TAGS):
             if error is None:
-                local = (source_rank == rank) & (target_rank == rank)
-                sends = (source_rank == rank) & ~local
+                local = (source_rows == rank) & (target_rank == rank)
+                sends = (source_rows == rank) & ~local
                 receives = (target_rank == rank) & ~local
                 self._local = _pairs(
                     columns["source_array"][local],
@@ -279,7 +296,7 @@ class IndexPlan:
                     size,
                 )
                 self._receive = _Side(
-                    source_rank[receives],
+                    source_rows[receives],
                     columns["target_array"][receives],
                     columns["target_index"][receives],
                     size,
@@ -292,22 +309,51 @@ class IndexPlan:
                 )
                 degree = len(peers)
                 beyond = allowed is not None and any(q not in allowed for q in peers)
+                self._need_sources = (
+                    max(
+                        (
+                            [src for src, _, _, _ in self._local]
+                            + [group[0] for group in self._send.groups]
+                        ),
+                        default=-1,
+                    )
+                    + 1
+                )
+                self._need_targets = (
+                    max(
+                        (
+                            [dst for _, dst, _, _ in self._local]
+                            + [group[0] for group in self._receive.groups]
+                        ),
+                        default=-1,
+                    )
+                    + 1
+                )
             else:
                 counts = [-1] * size
                 degree = 0
                 beyond = False
+                self._need_sources = 0
+                self._need_targets = 0
             disagree = "the ranks disagree on the rows between them"
             problem = error
             if size > 1:
                 theirs = self._comm.alltoall(counts)
                 if error is None and theirs != self._receive.counts.tolist():
                     problem = disagree
-                gathered = self._comm.allgather((problem, degree, beyond))
+                gathered = self._comm.allgather(
+                    (problem, degree, beyond, has_neighbours)
+                )
             else:
-                gathered = [(problem, degree, beyond)]
+                gathered = [(problem, degree, beyond, has_neighbours)]
             problems = [item[0] for item in gathered]
             degrees = [int(item[1]) for item in gathered]
             beyond_any = any(item[2] for item in gathered)
+            given_neighbours = [bool(item[3]) for item in gathered]
+            partial = any(given_neighbours) and not all(given_neighbours)
+            if partial:
+                partial_message = "neighbours must be given on every rank or on none"
+                problems = [partial_message] * len(problems)
         # an error of a rank's own rows first: it makes the counts disagree elsewhere
         errors = sorted({p for p in problems if p}, key=lambda p: p == disagree)
         if errors:
@@ -317,7 +363,7 @@ class IndexPlan:
         self._receive_neighbour = _peer_spec(self._receive.counts, peers)
         most = max(degrees, default=0)
         few = 0 < most <= _FEW_PEERS or 0 < most < size - 1
-        chosen = neighbours is not None or few
+        chosen = has_neighbours or few
         self._use_neighbours = bool(size > 1 and chosen and not beyond_any)
 
     @property
@@ -346,17 +392,29 @@ class IndexPlan:
         else:
             xp.add.at(target, index, values)
 
-    def _graph(self) -> Any:
-        """The current graph communicator of the peers, rebuilding it together.
+    def _check_and_graph(self, problem: str | None) -> Any:
+        """Raise together on an input error, and return the graph if needed.
 
         The graph is shared with `mpiarray.migrate` (one current graph per
         communicator); a rank without the graph for its peers makes every rank
-        build theirs again, so no rank waits on two different creations.
+        build theirs again, so no rank waits on two different creations. One
+        ``Allreduce`` checks the input error on every rank and the graph state
+        in the same call, also on the all-rank path.
         """
-        graph = _neighbour_graph(self._comm, self._peers)
-        flag = np.array([1 if graph is None else 0], np.int32)
+        graph = (
+            _neighbour_graph(self._comm, self._peers) if self._use_neighbours else None
+        )
+        flag = np.array(
+            [
+                1 if self._use_neighbours and graph is None else 0,
+                1 if problem is not None else 0,
+            ],
+            np.int32,
+        )
         self._comm.Allreduce(MPI.IN_PLACE, flag, op=MPI.MAX)
-        if flag[0]:
+        if flag[1]:
+            raise ValueError(problem or "index plan: an input error on another rank")
+        if self._use_neighbours and (flag[0] or graph is None):
             graph = _create_neighbour_graph(self._comm, self._peers)
         return graph
 
@@ -365,16 +423,42 @@ class IndexPlan:
         """Move the elements from ``sources`` into ``targets``.
 
         Collective over the plan's communicator when it has more than one rank.
+        An input error on one rank raises on every rank instead of leaving the
+        others waiting.
 
         Args:
             sources: This rank's source arrays, numbered as in the rows.
             targets: This rank's target arrays (may be the same arrays).
 
         Raises:
-            ValueError: If an array is not C-contiguous.
+            ValueError: If an array is not C-contiguous, or not enough arrays
+                are passed for the plan's array numbers.
         """
-        flat_sources = [_flat(a, "source", k) for k, a in enumerate(sources)]
-        flat_targets = [_flat(a, "target", k) for k, a in enumerate(targets)]
+        flat_sources: list[Any] = []
+        flat_targets: list[Any] = []
+        problem: str | None = None
+        try:
+            flat_sources = [_flat(a, "source", k) for k, a in enumerate(sources)]
+            if len(flat_sources) < self._need_sources:
+                problem = (
+                    f"the plan needs {self._need_sources} source arrays, "
+                    f"got {len(flat_sources)}"
+                )
+            else:
+                flat_targets = [_flat(a, "target", k) for k, a in enumerate(targets)]
+                if len(flat_targets) < self._need_targets:
+                    problem = (
+                        f"the plan needs {self._need_targets} target arrays, "
+                        f"got {len(flat_targets)}"
+                    )
+        except ValueError as exc:
+            problem = str(exc)
+        graph = None
+        if self._size > 1:
+            check_collective(self._comm, "index plan")
+            graph = self._check_and_graph(problem)
+        elif problem is not None:
+            raise ValueError(problem)
         # read every source before writing any target
         local = [
             (target, target_index, flat_sources[source][source_index])
@@ -387,8 +471,6 @@ class IndexPlan:
             for number, index, place in self._send.groups:
                 send[place] = flat_sources[number][index]
             receive = xp.empty(self.num_received, dtype=dtype)
-            check_collective(self._comm, "index plan")
-            graph = self._graph() if self._use_neighbours else None
             send_spec = (
                 self._send_neighbour
                 if self._use_neighbours

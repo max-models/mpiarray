@@ -88,6 +88,31 @@ owners = rng.choice([rank, *neighbours], 100)  # the rank each particle moves to
 (positions,) = mpa.migrate(owners, positions, neighbours=neighbours)
 ```
 
+## Moving indexed elements
+
+`mpa.IndexPlan` moves elements between flat arrays on the ranks by index. When every rank's
+rows go to a few peers (the ranks a decomposition's `adjacent_ranks` gives), the plan keeps
+a graph communicator and exchanges with `Neighbor_alltoallv`; a row beyond the neighbours
+takes the all-rank path on every rank. `uses_neighbours` says which path the plan takes:
+
+```python
+comm = mpa.default_comm()
+size, rank = comm.Get_size(), comm.Get_rank()
+neighbours = (
+    [((rank - 1) % size), ((rank + 1) % size)] if size > 1 else []
+)
+ranks = np.arange(size)
+zeros = np.zeros(size, dtype=int)
+plan = mpa.IndexPlan(
+    ranks, zeros, zeros,                     # each rank's element 0
+    (ranks + 1) % size, zeros, zeros,        # the next rank's element 0
+    neighbours=neighbours,
+)
+assert plan.uses_neighbours == (size > 1)
+values = np.array([float(rank)])
+plan.execute([values], [values])  # collective
+```
+
 ## GPU arrays
 
 Select CuPy with `CUNUMPY_BACKEND=cupy` (or `xp.set_backend("cupy")`), Device buffers go through host memory
