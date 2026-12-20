@@ -67,6 +67,27 @@ pencil = plan.execute(block)  # collective: this rank's block of the pencils
 block = back.execute(pencil)
 ```
 
+## Moving rows to ranks
+
+`mpa.migrate(destinations, *arrays)` sends row `i` of every array to rank `destinations[i]`,
+as particles that left their block do. Pass `neighbours`, the ranks rows usually go to (a
+decomposition's `adjacent_ranks`), and each rank exchanges with those ranks only; a call where
+a row goes farther takes the all-rank path on every rank:
+
+```python
+from mpiarray.domain_decomposition import DomainDecomposition
+
+comm = mpa.default_comm()
+decomposition = DomainDecomposition(
+    comm, decompose=[True, True], periodic=[True, False]
+)
+neighbours = decomposition.adjacent_ranks
+rng = np.random.default_rng(rank)
+positions = rng.uniform(0, 1, (100, 2))
+owners = rng.choice([rank, *neighbours], 100)  # the rank each particle moves to
+(positions,) = mpa.migrate(owners, positions, neighbours=neighbours)
+```
+
 ## GPU arrays
 
 Select CuPy with `CUNUMPY_BACKEND=cupy` (or `xp.set_backend("cupy")`), Device buffers go through host memory
