@@ -803,6 +803,23 @@ loaded = mpa.load(path, split=1)
 moved = updated.redistribute(mpa.Layout(updated.shape, split=2))
 ids = xp.arange(6) + 10 * comm.rank
 (migrated,) = mpa.migrate(ids % comm.size, ids)
+# one rank has no rows and sends nothing: it still takes part in the collective
+if comm.rank == 0:
+    uneven_dest = xp.asarray([1, 1])
+    uneven_values = xp.asarray([3.0, 4.0])
+else:
+    uneven_dest = xp.zeros(0, dtype=int)
+    uneven_values = xp.zeros(0)
+(uneven,) = mpa.migrate(uneven_dest, uneven_values)
+ring = (np.array([0, 1]), np.zeros(2, dtype=int), np.zeros(2, dtype=int),
+        np.array([1, 0]), np.zeros(2, dtype=int), np.zeros(2, dtype=int))
+plan = mpa.IndexPlan(*ring)
+planned = xp.full(2, float(comm.rank))
+plan.execute([planned], [planned])
+# an array with no halo cells and a zero-length exchange still has its collectives
+no_halo = mpa.zeros((4,), split=0, halo=0)
+no_halo.update_halos()
+no_halo.accumulate_halos()
 overlapped = mpa.array(xp.asarray(data), split=(0, 1), halo=(1, 1, 0), periodic=True)
 overlapped.update_halos(wait=False).wait()
 overlapped.update_halos(wait=False).wait()  # the kept staging buffers again
@@ -827,6 +844,9 @@ np.savez(
     variance=np.asarray(updated.var()),
     moved=xp.to_numpy(moved.gather()),
     migrated=xp.to_numpy(xp.sort(migrated)),
+    uneven=xp.to_numpy(uneven),
+    planned=xp.to_numpy(planned),
+    no_halo=xp.to_numpy(no_halo.local_with_halos),
     overlapped=xp.to_numpy(overlapped.local_with_halos),
     argmax=xp.to_numpy(spread[0].gather()),
     cumsum=xp.to_numpy(spread[1].gather()),

@@ -12,9 +12,11 @@ The creation functions (`array`, `zeros`, `arange`, `fromfunction`, ...)
 split the array along ``split`` (default: the first axis) over the ranks of
 ``comm`` (default: ``MPI.COMM_WORLD``). Without an MPI launcher, mpiarray runs
 serially on maybempi's stand-in for mpi4py, as one rank holding everything.
-Arrays come from cunumpy, so the same code runs on NumPy or CuPy; on the CuPy
-backend call ``xp.mpi.mpi_is_cuda_aware(comm)`` or
-``xp.mpi.set_mpi_cuda_aware(...)`` once at startup.
+Arrays come from cunumpy, so the same code runs on NumPy or CuPy. Device
+buffers are passed straight to MPI when the MPI library reports CUDA support
+(Open MPI ``MPIX_Query_cuda_support``, MPICH ``MPICH_GPU_SUPPORT_ENABLED``):
+cunumpy detects it on the first device buffer; an unknown library, or
+``xp.mpi.set_mpi_cuda_aware(False)``, stages them through the host.
 """
 
 from importlib.metadata import PackageNotFoundError, version
