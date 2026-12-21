@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import mpiarray as mpa
+from mpiarray.tests.unit._mpi_jobs import SERIAL_RUN, run_job
 
 comm = mpa.default_comm()
 rank, size = comm.Get_rank(), comm.Get_size()
@@ -177,3 +178,17 @@ def test_neighbours_that_change_back_and_forth_on_some_ranks() -> None:
         destinations = np.array([chain[0]] * 2)
         (got,) = mpa.migrate(destinations, ids, neighbours=neighbours)
         np.testing.assert_array_equal(xp.to_numpy(got), _expected(ids, destinations))
+
+
+@pytest.mark.skipif(not SERIAL_RUN, reason="starts its own 2-rank MPI job")
+def test_device_migrate_stays_on_the_device() -> None:
+    """On cunumpy's fake CuPy, rows stay on the device; only the counts cross."""
+    from pathlib import Path
+
+    job = Path(__file__).with_name("_device_migrate_job.py")
+    output = run_job(
+        2,
+        [str(job)],
+        env={"CUNUMPY_BACKEND": "cupy", "CUNUMPY_FAKE_CUPY": "1"},
+    )
+    assert "DEVICE_MIGRATE_OK" in output, output
