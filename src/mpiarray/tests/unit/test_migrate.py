@@ -153,7 +153,7 @@ def test_an_input_error_on_one_rank_raises_on_every_rank(
     error = None
     if rank == 0:
         if kind == "neighbours":
-            neighbours = [*neighbours, size]
+            neighbours = [*_ring(rank), size]
         elif kind == "destinations":
             destinations = np.array([size, 0])
         elif kind == "rows":
