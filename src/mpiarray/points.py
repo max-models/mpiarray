@@ -110,7 +110,6 @@ def migrate(
     *arrays: Any,
     comm: Comm | None = None,
     neighbours: Any = None,
-    error: str | None = None,
 ) -> tuple[Any, ...]:
     """Send row ``i`` of every array to rank ``destinations[i]``.
 
@@ -138,11 +137,6 @@ def migrate(
             stand-in without an MPI launcher).
         neighbours: The ranks rows usually go to (a sequence of ints);
             default: every rank.
-        error: An input problem the caller found (for example an invalid
-            mask); every rank raises ``ValueError`` with it instead of only
-            the caller. With ``neighbours`` it travels in the same flag
-            reduction; on the all-rank path a negative count marks it.
-            Default: no caller error.
 
     Returns:
         The received arrays, one per input array, in the same order, as the
@@ -158,8 +152,6 @@ def migrate(
     destinations = xp.asarray(destinations)
     arrays = tuple(xp.asarray(array) for array in arrays)  # on the backend's device
     problem = _input_problem(destinations, arrays)
-    if error is not None and problem is None:
-        problem = error
     device = xp.get_array_backend(destinations) == "cupy"
     host: np.ndarray | None = None
     if problem is None:
