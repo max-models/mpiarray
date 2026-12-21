@@ -74,6 +74,15 @@ def main() -> None:
     else:
         raise AssertionError("an out-of-range destination was accepted")
 
+    # wrong-kind index arrays are refused, not cast to int64
+    for values in (np.array([True, False]), np.array([0.0, 1.0])):
+        try:
+            mpa.migrate(xp.asarray(values), xp.asarray(np.zeros(2)), neighbours=peers)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"a {values.dtype} destination was accepted")
+
     if rank == 0:
         print("DEVICE_MIGRATE_OK", flush=True)
 

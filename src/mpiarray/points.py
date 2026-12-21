@@ -11,6 +11,7 @@ graph communicator), so a rank's cost does not grow with the number of ranks.
 from __future__ import annotations
 
 import math
+import operator
 from typing import Any
 
 import cunumpy as xp
@@ -109,6 +110,7 @@ def migrate(
     *arrays: Any,
     comm: Comm | None = None,
     neighbours: Any = None,
+    error: str | None = None,
 ) -> tuple[Any, ...]:
     """Send row ``i`` of every array to rank ``destinations[i]``.
 
@@ -136,6 +138,11 @@ def migrate(
             stand-in without an MPI launcher).
         neighbours: The ranks rows usually go to (a sequence of ints);
             default: every rank.
+        error: An input problem the caller found (for example an invalid
+            mask); every rank raises ``ValueError`` with it instead of only
+            the caller. With ``neighbours`` it travels in the same flag
+            reduction; on the all-rank path a negative count marks it.
+            Default: no caller error.
 
     Returns:
         The received arrays, one per input array, in the same order, as the
@@ -151,27 +158,49 @@ def migrate(
     destinations = xp.asarray(destinations)
     arrays = tuple(xp.asarray(array) for array in arrays)  # on the backend's device
     problem = _input_problem(destinations, arrays)
+    if error is not None and problem is None:
+        problem = error
     device = xp.get_array_backend(destinations) == "cupy"
     host: np.ndarray | None = None
     if problem is None:
-        if device:
-            if destinations.dtype.kind not in "iu":
-                destinations = destinations.astype(xp.int64)
+        if destinations.dtype.kind not in "iu":
+            problem = (
+                f"destinations must be integers (ranks), got dtype {destinations.dtype}"
+            )
+        elif device:
             if bool(xp.any((destinations < 0) | (destinations >= size))):
                 problem = f"destinations must be ranks between 0 and {size - 1}"
+            elif destinations.dtype != xp.int64:
+                destinations = destinations.astype(xp.int64)
         else:
-            host = xp.to_numpy(destinations).astype(np.int64)
+            host = np.asarray(xp.to_numpy(destinations), dtype=np.int64)
             if bool((host < 0).any() or (host >= size).any()):
                 problem = f"destinations must be ranks between 0 and {size - 1}"
     peers: tuple[int, ...] = ()
     if neighbours is not None:
         # this rank is one of its own peers, so rows it keeps need no other path
-        peers = tuple(sorted({int(r) for r in neighbours} | {comm.Get_rank()}))
-        if problem is None and (peers[0] < 0 or peers[-1] >= size):
-            problem = f"neighbours must be ranks between 0 and {size - 1}"
-    if problem is not None and (neighbours is None or size == 1):
-        raise ValueError(problem)
+        values: set[int] = set()
+        bad_neighbour = False
+        for rank_value in neighbours:
+            if isinstance(rank_value, (bool, np.bool_)):
+                bad_neighbour = True
+                break
+            try:
+                values.add(int(operator.index(rank_value)))
+            except TypeError:
+                bad_neighbour = True
+                break
+        if bad_neighbour:
+            if problem is None:
+                problem = "neighbours must be integers (ranks)"
+            peers = (comm.Get_rank(),)
+        else:
+            peers = tuple(sorted(values | {comm.Get_rank()}))
+            if problem is None and (peers[0] < 0 or peers[-1] >= size):
+                problem = f"neighbours must be ranks between 0 and {size - 1}"
     if size == 1:
+        if problem is not None:
+            raise ValueError(problem)
         return tuple(array.copy() for array in arrays)
 
     if problem is not None:
@@ -226,14 +255,19 @@ def migrate(
             return _exchange(
                 graph, arrays, order, send.tolist(), receive.tolist(), neighbour=True
             )
-    if device:
-        counts_source = destinations
+    if problem is not None:
+        send = np.full(size, -1, dtype=np.int64)
     else:
-        assert host is not None
-        counts_source = host
-    send = _host_counts(counts_source, size, device)
+        if device:
+            counts_source = destinations
+        else:
+            assert host is not None
+            counts_source = host
+        send = _host_counts(counts_source, size, device)
     receive = np.zeros(size, dtype=np.int64)
     comm.Alltoall(send, receive)
+    if problem is not None or bool((receive < 0).any()):
+        raise ValueError(problem or "migrate: an input error on another rank")
     return _exchange(
         comm, arrays, order, send.tolist(), receive.tolist(), neighbour=False
     )

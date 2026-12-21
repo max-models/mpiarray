@@ -26,7 +26,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `migrate` packs and distributes rows on the device on CuPy: the destination
   permutation is computed there and the rows are gathered there, and only the
   per-rank counts go to the host (before, the destinations came to the host and
-  were sorted in NumPy, and the permutation was copied back).
+  were sorted in NumPy, and the permutation was copied back). Destination and
+  neighbour ranks must be integers (booleans, floats and other kinds raise
+  `ValueError` instead of being cast). An input error on one rank now raises on
+  every rank without neighbours too (marked by a negative count); the optional
+  `error=` lets a caller's validation travel the same way.
 - `IndexPlan` exchanges on a graph communicator with `Neighbor_alltoallv` when every rank's
   rows go to a few peers (at most eight, or a strict subset of the other ranks); optional
   `neighbours=` bounds the peers and a row beyond them takes the all-rank path on every rank,

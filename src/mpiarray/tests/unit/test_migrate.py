@@ -47,6 +47,12 @@ def test_empty_and_bad_inputs() -> None:
         mpa.migrate(np.zeros(2, dtype=int), np.zeros(3))
     with pytest.raises(ValueError, match="1-D array of ranks"):
         mpa.migrate(np.zeros((2, 1), dtype=int), np.zeros(2))
+    with pytest.raises(ValueError, match="integers"):
+        mpa.migrate(np.array([True, False]), np.zeros(2))
+    with pytest.raises(ValueError, match="integers"):
+        mpa.migrate(np.array([0.0, 1.0]), np.zeros(2))
+    with pytest.raises(ValueError, match="neighbours must be integers"):
+        mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[1.0])
 
 
 def _ring(rank_: int) -> list[int]:
@@ -121,33 +127,42 @@ def test_bad_neighbours() -> None:
         mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[size])
 
 
+@pytest.mark.parametrize("use_neighbours", [False, True])
 @pytest.mark.parametrize(
     "bad",
     [
         ("neighbours", "neighbours must be ranks"),
         ("destinations", "destinations must be ranks"),
         ("rows", "one row per destination"),
+        ("error", "caller error"),
     ],
 )
-def test_an_input_error_on_one_rank_raises_on_every_rank(bad: tuple[str, str]) -> None:
-    # with neighbours, the ranks share an error flag in the call's one reduction, so
-    # the ranks without the error raise too instead of hanging in a collective
+def test_an_input_error_on_one_rank_raises_on_every_rank(
+    bad: tuple[str, str], use_neighbours: bool
+) -> None:
+    # the ranks share an error flag (in the call's one reduction with neighbours,
+    # in the negative counts without), so the ranks without the error raise too
     if size == 1:
         pytest.skip("needs a second rank")
+    if bad[0] == "neighbours" and not use_neighbours:
+        pytest.skip("neighbours only")
     kind, message = bad
-    neighbours = _ring(rank)
+    neighbours = _ring(rank) if use_neighbours else None
     destinations = np.full(2, (rank + 1) % size)
     values = np.zeros(2)
+    error = None
     if rank == 0:
         if kind == "neighbours":
             neighbours = [*neighbours, size]
         elif kind == "destinations":
             destinations = np.array([size, 0])
-        else:
+        elif kind == "rows":
             values = np.zeros(3)
+        else:
+            error = "caller error"
     match = message if rank == 0 else "an input error on another rank"
     with pytest.raises(ValueError, match=match):
-        mpa.migrate(destinations, values, neighbours=neighbours)
+        mpa.migrate(destinations, values, neighbours=neighbours, error=error)
     (got,) = mpa.migrate(destinations[:0], values[:0], neighbours=_ring(rank))
     assert got.shape == (0,)  # the ranks still agree after the error
 
