@@ -123,15 +123,19 @@ plan.execute([values], [values])  # collective
 
 ## GPU arrays
 
-Select CuPy with `CUNUMPY_BACKEND=cupy` (or `xp.set_backend("cupy")`), Device buffers go through host memory
-unless you tell cunumpy that the MPI library can take them:
+Select CuPy with `CUNUMPY_BACKEND=cupy` (or `xp.set_backend("cupy")`).
+Device buffers go straight to MPI when the MPI library reports CUDA support
+(Open MPI's `MPIX_Query_cuda_support` or MPICH's `MPICH_GPU_SUPPORT_ENABLED`),
+detected on the first collective. An unknown library stages them through host
+memory; set the answer yourself to override the detection:
 
 ```python
 import cunumpy as xp
 from maybempi import MPI  # mpi4py.MPI under mpiexec, a serial stand-in otherwise
 
-xp.mpi.mpi_is_cuda_aware(MPI.COMM_WORLD)  # collective probe, or:
-xp.mpi.set_mpi_cuda_aware(True)  # MPI takes device buffers (default: through the host)
+xp.mpi.detect_mpi_cuda_aware()  # record the library's answer (unknown -> staged)
+xp.mpi.set_mpi_cuda_aware(True)  # override: MPI takes device buffers
+xp.mpi.mpi_is_cuda_aware(MPI.COMM_WORLD)  # collective probe with a tiny device exchange
 ```
 
 ## Profiling
