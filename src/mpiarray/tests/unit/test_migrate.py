@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import mpiarray as mpa
+from mpiarray.tests.unit._mpi_jobs import SERIAL_RUN, run_job
 
 comm = mpa.default_comm()
 rank, size = comm.Get_rank(), comm.Get_size()
@@ -46,6 +47,12 @@ def test_empty_and_bad_inputs() -> None:
         mpa.migrate(np.zeros(2, dtype=int), np.zeros(3))
     with pytest.raises(ValueError, match="1-D array of ranks"):
         mpa.migrate(np.zeros((2, 1), dtype=int), np.zeros(2))
+    with pytest.raises(ValueError, match="integers"):
+        mpa.migrate(np.array([True, False]), np.zeros(2))
+    with pytest.raises(ValueError, match="integers"):
+        mpa.migrate(np.array([0.0, 1.0]), np.zeros(2))
+    with pytest.raises(ValueError, match="neighbours must be integers"):
+        mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[1.0])
 
 
 def _ring(rank_: int) -> list[int]:
@@ -120,6 +127,7 @@ def test_bad_neighbours() -> None:
         mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[size])
 
 
+@pytest.mark.parametrize("use_neighbours", [False, True])
 @pytest.mark.parametrize(
     "bad",
     [
@@ -128,21 +136,25 @@ def test_bad_neighbours() -> None:
         ("rows", "one row per destination"),
     ],
 )
-def test_an_input_error_on_one_rank_raises_on_every_rank(bad: tuple[str, str]) -> None:
-    # with neighbours, the ranks share an error flag in the call's one reduction, so
-    # the ranks without the error raise too instead of hanging in a collective
+def test_an_input_error_on_one_rank_raises_on_every_rank(
+    bad: tuple[str, str], use_neighbours: bool
+) -> None:
+    # the ranks share an error flag (in the call's one reduction with neighbours,
+    # in the negative counts without), so the ranks without the error raise too
     if size == 1:
         pytest.skip("needs a second rank")
+    if bad[0] == "neighbours" and not use_neighbours:
+        pytest.skip("neighbours only")
     kind, message = bad
-    neighbours = _ring(rank)
+    neighbours = _ring(rank) if use_neighbours else None
     destinations = np.full(2, (rank + 1) % size)
     values = np.zeros(2)
     if rank == 0:
         if kind == "neighbours":
-            neighbours = [*neighbours, size]
+            neighbours = [*_ring(rank), size]
         elif kind == "destinations":
             destinations = np.array([size, 0])
-        else:
+        elif kind == "rows":
             values = np.zeros(3)
     match = message if rank == 0 else "an input error on another rank"
     with pytest.raises(ValueError, match=match):
@@ -177,3 +189,17 @@ def test_neighbours_that_change_back_and_forth_on_some_ranks() -> None:
         destinations = np.array([chain[0]] * 2)
         (got,) = mpa.migrate(destinations, ids, neighbours=neighbours)
         np.testing.assert_array_equal(xp.to_numpy(got), _expected(ids, destinations))
+
+
+@pytest.mark.skipif(not SERIAL_RUN, reason="starts its own 2-rank MPI job")
+def test_device_migrate_stays_on_the_device() -> None:
+    """On cunumpy's fake CuPy, rows stay on the device; only the counts cross."""
+    from pathlib import Path
+
+    job = Path(__file__).with_name("_device_migrate_job.py")
+    output = run_job(
+        2,
+        [str(job)],
+        env={"CUNUMPY_BACKEND": "cupy", "CUNUMPY_FAKE_CUPY": "1"},
+    )
+    assert "DEVICE_MIGRATE_OK" in output, output

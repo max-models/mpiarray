@@ -11,6 +11,7 @@ graph communicator), so a rank's cost does not grow with the number of ranks.
 from __future__ import annotations
 
 import math
+import operator
 from typing import Any
 
 import cunumpy as xp
@@ -54,18 +55,21 @@ def _offsets(counts: list[int]) -> list[int]:
 def _exchange(
     comm: Any,
     arrays: tuple[Any, ...],
-    order: np.ndarray,
+    order: Any,
     send_rows: list[int],
     receive_rows: list[int],
     neighbour: bool,
 ) -> tuple[Any, ...]:
-    """Send the rows of ``arrays`` in ``order``, ``send_rows`` to each peer, one call per array."""
-    device_order = xp.asarray(order)
+    """Send the rows of ``arrays`` in ``order``, ``send_rows`` to each peer, one call per array.
+
+    ``order`` already lives on the arrays' backend (a device permutation on CuPy),
+    so packing the send rows stays on the device.
+    """
     total = sum(receive_rows)
     received = []
     for array in arrays:
         row = math.prod(array.shape[1:])
-        send = xp.ascontiguousarray(array[device_order]).reshape(-1)
+        send = xp.ascontiguousarray(array[order]).reshape(-1)
         recv = xp.empty(total * row, dtype=array.dtype)
         send_counts = [n * row for n in send_rows]
         receive_counts = [n * row for n in receive_rows]
@@ -91,6 +95,13 @@ def _input_problem(destinations: Any, arrays: tuple[Any, ...]) -> str | None:
                 f"destination ({count})"
             )
     return None
+
+
+def _host_counts(index: Any, bins: int, device: bool) -> np.ndarray:
+    """Count the rows going to each bin on the host (the only data sent to the host)."""
+    if device:
+        return xp.to_numpy(xp.bincount(index, minlength=bins)).astype(np.int64)
+    return np.bincount(index, minlength=bins).astype(np.int64)
 
 
 @sp.profile("mpiarray.migrate", tags=PROFILE_TAGS)
@@ -141,29 +152,76 @@ def migrate(
     destinations = xp.asarray(destinations)
     arrays = tuple(xp.asarray(array) for array in arrays)  # on the backend's device
     problem = _input_problem(destinations, arrays)
-    host = np.zeros(0, dtype=np.int64)
+    device = xp.get_array_backend(destinations) == "cupy"
+    host: np.ndarray | None = None
     if problem is None:
-        host = xp.to_numpy(destinations).astype(np.int64)
-        if bool((host < 0).any() or (host >= size).any()):
-            problem = f"destinations must be ranks between 0 and {size - 1}"
+        if destinations.dtype.kind not in "iu":
+            problem = (
+                f"destinations must be integers (ranks), got dtype {destinations.dtype}"
+            )
+        elif device:
+            if bool(xp.any((destinations < 0) | (destinations >= size))):
+                problem = f"destinations must be ranks between 0 and {size - 1}"
+            elif destinations.dtype != xp.int64:
+                destinations = destinations.astype(xp.int64)
+        else:
+            host = np.asarray(xp.to_numpy(destinations), dtype=np.int64)
+            if bool((host < 0).any() or (host >= size).any()):
+                problem = f"destinations must be ranks between 0 and {size - 1}"
     peers: tuple[int, ...] = ()
     if neighbours is not None:
         # this rank is one of its own peers, so rows it keeps need no other path
-        peers = tuple(sorted({int(r) for r in neighbours} | {comm.Get_rank()}))
-        if problem is None and (peers[0] < 0 or peers[-1] >= size):
-            problem = f"neighbours must be ranks between 0 and {size - 1}"
-    if problem is not None and (neighbours is None or size == 1):
-        raise ValueError(problem)
+        values: set[int] = set()
+        bad_neighbour = False
+        for rank_value in neighbours:
+            if isinstance(rank_value, (bool, np.bool_)):
+                bad_neighbour = True
+                break
+            try:
+                values.add(int(operator.index(rank_value)))
+            except TypeError:
+                bad_neighbour = True
+                break
+        if bad_neighbour:
+            if problem is None:
+                problem = "neighbours must be integers (ranks)"
+            peers = (comm.Get_rank(),)
+        else:
+            peers = tuple(sorted(values | {comm.Get_rank()}))
+            if problem is None and (peers[0] < 0 or peers[-1] >= size):
+                problem = f"neighbours must be ranks between 0 and {size - 1}"
     if size == 1:
+        if problem is not None:
+            raise ValueError(problem)
         return tuple(array.copy() for array in arrays)
 
-    order = np.argsort(host, kind="stable")
+    if problem is not None:
+        order = xp.zeros(0, dtype=xp.int64) if device else np.zeros(0, dtype=np.int64)
+    elif device:
+        order = xp.argsort(destinations, kind="stable")
+    else:
+        assert host is not None
+        order = np.argsort(host, kind="stable")
     check_collective(comm, "migrate")
     if neighbours is not None:
         graph = None if problem else _neighbour_graph(comm, peers)
-        ranks = np.asarray(peers, dtype=np.int64)
-        index = np.minimum(np.searchsorted(ranks, host), len(peers) - 1)
-        inside = bool((ranks[index] == host).all())
+        if device:
+            ranks = xp.asarray(peers, dtype=xp.int64)
+            if problem is None:
+                index = xp.minimum(xp.searchsorted(ranks, destinations), len(peers) - 1)
+                inside = bool(xp.all(ranks[index] == destinations))
+            else:
+                index = None
+                inside = True
+        else:
+            ranks = np.asarray(peers, dtype=np.int64)
+            if problem is None:
+                assert host is not None
+                index = np.minimum(np.searchsorted(ranks, host), len(peers) - 1)
+                inside = bool((ranks[index] == host).all())
+            else:
+                index = None
+                inside = True
         # one reduction decides all three: a row goes beyond the neighbours
         # somewhere, a rank has no graph for its neighbours yet (all ranks then
         # create theirs together, as creating one is collective), and a rank found
@@ -183,15 +241,25 @@ def migrate(
         if flags[1] or graph is None:
             graph = _create_neighbour_graph(comm, peers)
         if not far[0]:
-            send = np.bincount(index, minlength=len(peers)).astype(np.int64)
+            send = _host_counts(index, len(peers), device)
             receive = np.zeros(len(peers), dtype=np.int64)
             graph.Neighbor_alltoall(send, receive)
             return _exchange(
                 graph, arrays, order, send.tolist(), receive.tolist(), neighbour=True
             )
-    send = np.bincount(host, minlength=size).astype(np.int64)
+    if problem is not None:
+        send = np.full(size, -1, dtype=np.int64)
+    else:
+        if device:
+            counts_source = destinations
+        else:
+            assert host is not None
+            counts_source = host
+        send = _host_counts(counts_source, size, device)
     receive = np.zeros(size, dtype=np.int64)
     comm.Alltoall(send, receive)
+    if problem is not None or bool((receive < 0).any()):
+        raise ValueError(problem or "migrate: an input error on another rank")
     return _exchange(
         comm, arrays, order, send.tolist(), receive.tolist(), neighbour=False
     )

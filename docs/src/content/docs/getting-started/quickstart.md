@@ -88,6 +88,12 @@ owners = rng.choice([rank, *neighbours], 100)  # the rank each particle moves to
 (positions,) = mpa.migrate(owners, positions, neighbours=neighbours)
 ```
 
+On the CuPy backend the destination permutation and the gathered rows stay on the
+device; only the per-rank counts are copied to the host for the MPI call, and the
+device buffers go straight to MPI when it is CUDA-aware (`xp.mpi.mpi_is_cuda_aware`).
+Destination and neighbour ranks must be integers; an input error on one rank raises
+on every rank.
+
 ## Moving indexed elements
 
 `mpa.IndexPlan` moves elements between flat arrays on the ranks by index. When every rank's
