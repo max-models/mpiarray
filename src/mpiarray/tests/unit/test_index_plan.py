@@ -9,6 +9,7 @@ import cunumpy as xp
 import maybempi
 import numpy as np
 import pytest
+from cunumpy import kernel_testing
 
 from mpiarray import IndexPlan
 
@@ -90,17 +91,52 @@ def test_every_source_is_read_before_a_target_is_written() -> None:
     assert plan.num_local == 3
 
 
-def test_added_rows_sum_into_shared_targets() -> None:
+@pytest.mark.parametrize("dtype", ["float64", "float32", "complex128", "int64"])
+def test_added_rows_sum_into_shared_targets(dtype: str) -> None:
     """Every rank adds its element 1 into element 0 of every rank, twice."""
+
+    def array(rank: int) -> np.ndarray:
+        factor = 1.0 + 2.0j if np.dtype(dtype).kind == "c" else 1.0
+        return (values(rank) * factor).astype(dtype)
+
     sources = np.repeat(np.arange(SIZE), 2 * SIZE)
     targets = np.tile(np.repeat(np.arange(SIZE), 2), SIZE)
     zeros = np.zeros_like(sources)
     plan = IndexPlan(sources, zeros, zeros + 1, targets, zeros, zeros, mode="add")
-    data = xp.asarray(values(RANK))
+    data = xp.asarray(array(RANK))
     plan.execute([data], [data])
-    expected = values(RANK)
-    expected[0] += 2 * sum(values(r)[1] for r in range(SIZE))
+    expected = array(RANK)
+    expected[0] += 2 * sum(array(r)[1] for r in range(SIZE))
+    assert data.dtype == dtype
     np.testing.assert_allclose(xp.to_numpy(data), expected)
+
+
+ADD_ON_CUPY = """
+import cunumpy as xp
+import numpy as np
+
+from mpiarray import IndexPlan
+
+assert xp.get_backend() == "cupy"
+zeros = np.zeros(4, dtype=int)
+plan = IndexPlan(zeros, zeros, np.arange(4), zeros, zeros, [2, 0, 2, 2], mode="add")
+for dtype in ("float64", "float32", "complex128", "complex64", "int64", "int32"):
+    factor = 1 + 2j if np.dtype(dtype).kind == "c" else 1
+    source = (np.array([1, 2, 4, 8]) * factor).astype(dtype)
+    target = xp.full(3, 100, dtype=dtype)
+    with xp.profiling.count_transfers() as counter:
+        plan.execute([xp.asarray(source)], [target])
+    assert counter.to_host == 0
+    expected = 100 + np.array([2, 0, 13]) * factor
+    assert target.dtype == dtype
+    np.testing.assert_array_equal(xp.to_numpy(target), expected)
+"""
+
+
+def test_added_rows_on_the_fake_cupy() -> None:
+    kernel_testing.run_in_fake_cupy_subprocess(
+        ADD_ON_CUPY, env={"CUNUMPY_BACKEND": "cupy"}, timeout=300
+    )
 
 
 def test_an_empty_plan_does_nothing() -> None:
