@@ -28,10 +28,8 @@ coverage:  ## coverage of the serial and the MPI runs combined, which must be at
 	.venv/bin/python -m coverage combine -q
 	.venv/bin/python -m coverage report --fail-under=95
 
-lint:  ## ruff, ssort, pyright and ty
-	uv run ruff check .
-	uv run ruff format --check .
-	uvx ssort --check --diff .
+lint:  ## the pre-commit hooks on every file, pyright and ty, as in CI
+	uvx pre-commit run --all-files
 	uv run pyright src/
 	uv run ty check
 
