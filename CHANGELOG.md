@@ -73,6 +73,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `IndexPlan(mode="add")` adds complex arrays on CuPy, whose `add.at` takes no complex arrays (the
+  real and imaginary parts are added one after the other).
 - The published requirement on cunumpy is `cunumpy>=0.6.3` instead of a git URL, which PyPI rejects
   ("Can't have direct dependency"), so 0.2.0 could not be uploaded. Development environments still
   take cunumpy from its `devel` branch through `[tool.uv.sources]`.

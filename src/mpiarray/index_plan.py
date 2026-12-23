@@ -177,7 +177,8 @@ class IndexPlan:
 
     In ``mode="set"`` an element is written once (a target index appears in one
     row); in ``mode="add"`` the values of the rows with the same target are
-    added to it (``np.add.at``), as for sums into shared cells. Every source is
+    added to it (``add.at``; on CuPy not for 8 and 16 bit integers or booleans),
+    as for sums into shared cells. Every source is
     read before any target is written, so a plan may write into the array it
     reads from.
 
@@ -388,6 +389,10 @@ class IndexPlan:
     def _write(self, target: Any, index: Any, values: Any) -> None:
         if self.mode == "set":
             target[index] = values
+        elif target.dtype.kind == "c":
+            # cupy.add.at takes no complex arrays: the two parts, as views
+            xp.add.at(target.real, index, values.real)
+            xp.add.at(target.imag, index, values.imag)
         else:
             xp.add.at(target, index, values)
 
