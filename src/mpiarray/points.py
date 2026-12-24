@@ -21,29 +21,32 @@ import scope_profiler as sp
 from mpiarray._mpi import MPI, Comm, check_collective, default_comm
 from mpiarray._profiling import PROFILE_TAGS
 
-# The graph communicator `migrate` used last, per communicator: (communicator,
-# neighbours, graph). One per communicator, so all ranks always use graphs of the
-# same creation: when the neighbours change on any rank, every rank makes a new one.
-_GRAPHS: dict[int, tuple[Any, tuple[int, ...], Any]] = {}
+# The graph communicators of each communicator, by its symmetric neighbour tuple:
+# id(communicator) -> (communicator, {neighbours: graph}). Keeping one graph per
+# neighbour set lets a step that alternates e.g. a halo exchange and a sparse
+# migration reuse both graphs instead of freeing and recreating one every call.
+# All ranks create together (see `migrate`), so cached graphs stay consistent.
+_GRAPHS: dict[int, tuple[Any, dict[tuple[int, ...], Any]]] = {}
 
 
 def _neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
-    """Return the current graph communicator of ``comm`` if it joins ``neighbours``, else None."""
+    """Return the graph communicator of ``comm`` for ``neighbours``, if cached."""
     cached = _GRAPHS.get(id(comm))
-    if cached is None or cached[0] is not comm or cached[1] != neighbours:
+    if cached is None or cached[0] is not comm:
         return None
-    return cached[2]
+    return cached[1].get(neighbours)
 
 
 def _create_neighbour_graph(comm: Any, neighbours: tuple[int, ...]) -> Any:
-    """Make the graph communicator of ``neighbours`` the current one; collective on ``comm``."""
+    """Create the graph communicator of ``neighbours``; collective on ``comm``."""
     graph = comm.Create_dist_graph_adjacent(
         list(neighbours), list(neighbours), reorder=False
     )
-    old = _GRAPHS.get(id(comm))
-    _GRAPHS[id(comm)] = (comm, neighbours, graph)
-    if old is not None and old[0] is comm:
-        old[2].Free()
+    cached = _GRAPHS.get(id(comm))
+    if cached is None or cached[0] is not comm:
+        _GRAPHS[id(comm)] = (comm, {neighbours: graph})
+    else:
+        cached[1][neighbours] = graph
     return graph
 
 

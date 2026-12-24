@@ -28,6 +28,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Neighbour graph communicators are cached per neighbour set on each communicator (one graph
+  per communicator before), so alternating, say, a sparse `migrate` and a halo exchange with
+  different peers reuses both graphs instead of freeing and recreating one every call. The
+  `Create_dist_graph_adjacent` collective and the flags reduction that detects a changed
+  neighbour set therefore run only when a new set first appears, not every step.
+
 - `migrate` packs and distributes rows on the device on CuPy: the destination
   permutation is computed there and the rows are gathered there, and only the
   per-rank counts go to the host (before, the destinations came to the host and
