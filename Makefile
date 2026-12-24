@@ -2,6 +2,7 @@
 # Notebook tool: starlight-notebooks, from @max-models/maxpages (docs/node_modules).
 PYTHON ?= .venv/bin/python
 NOTEBOOKS = cd docs && $(DOCS_ENV) npx starlight-notebooks
+TUTORIALS = --source ../tutorials --mpi-ranks 1  # on one rank, with the stand-in for MPI
 DOCS_ENV = DOCS_PYTHON=$(shell $(PYTHON) -c "import sys; print(sys.executable)")
 FORCE ?=
 # Open MPI needs --oversubscribe for more ranks than cores; with MPICH: make coverage MPIEXEC=mpiexec
@@ -44,15 +45,18 @@ docs-install:  ## Python docs extra and the npm packages
 	uv sync --extra docs
 	cd docs && npm ci
 
-docs-notebooks:  ## execute the changed guides and convert all of them (FORCE=1 reruns all)
+docs-notebooks:  ## execute the changed guides and tutorials and convert all of them (FORCE=1 reruns all)
 	$(NOTEBOOKS) execute $(if $(FORCE),--force,)
 	$(NOTEBOOKS) convert
+	$(NOTEBOOKS) execute $(TUTORIALS) $(if $(FORCE),--force,)
+	$(NOTEBOOKS) convert $(TUTORIALS)
 
 docs-hero:  ## redraw the home page figure (docs/src/assets/hero.svg)
 	$(MPIEXEC) -n 4 $(PYTHON) docs/hero.py
 
 docs-dev:  ## live preview at http://localhost:4321/mpiarray/
 	$(NOTEBOOKS) convert
+	$(NOTEBOOKS) convert $(TUTORIALS)
 	cd docs && $(DOCS_ENV) DOCS_VALIDATE_LINKS=false npm run dev
 
 docs-build:  ## execute notebooks and build the static site in docs/dist, as in CI
@@ -63,4 +67,5 @@ docs-preview:  ## serve docs/dist
 
 docs-clean:  ## remove generated pages, assets and build output
 	$(NOTEBOOKS) clean
+	$(NOTEBOOKS) clean $(TUTORIALS)
 	rm -rf docs/dist docs/.astro

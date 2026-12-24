@@ -6,3 +6,5 @@ node_modules/
 .cache/
 public/guides/
 src/content/docs/guides/*.mdx
+public/tutorials/
+src/content/docs/tutorials/*.mdx

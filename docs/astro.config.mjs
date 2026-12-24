@@ -36,6 +36,10 @@ export default defineDocs({
 			items: [{ autogenerate: { directory: 'guides' } }],
 		},
 		{
+			label: 'Tutorials',
+			items: [{ autogenerate: { directory: 'tutorials' } }],
+		},
+		{
 			label: 'Development',
 			items: [
 				{ label: 'Building the docs', slug: 'development/docs' },
@@ -43,14 +47,4 @@ export default defineDocs({
 			],
 		},
 	],
-	astro: {
-		redirects: {
-			'/tutorials/': '/guides/',
-			'/tutorials/distributed-arrays/': '/guides/distributed-arrays/',
-			'/tutorials/heat-equation/': '/guides/heat-equation/',
-			'/tutorials/particles/': '/guides/particles/',
-			'/tutorials/working-with-data/': '/guides/working-with-data/',
-			'/tutorials/units/': '/guides/units/',
-		},
-	},
 });

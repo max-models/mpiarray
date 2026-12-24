@@ -28,6 +28,9 @@ jobs:
     with:
       apt-packages: "libopenmpi-dev openmpi-bin"
       extras: "docs mpi"
+      # the notebooks of tutorials/, a second folder the shared steps do not know, on one rank
+      # (a release from before the folder existed has none)
+      pre-build: if [ -d tutorials ]; then npm --prefix docs run tutorials; fi
       smoke-paths: |
         getting-started/installation/index.html
         guides/distributed-arrays/index.html
@@ -41,3 +44,5 @@ jobs:
         guides/particles/index.html
         guides/working-with-data/index.html
         guides/units/index.html
+        tutorials/index.html
+        tutorials/copies-and-ownership/index.html
