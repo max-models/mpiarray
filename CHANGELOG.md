@@ -7,6 +7,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Docs: a Tutorials section, with a tutorial on `CopyPlan` and on which rank owns a point on the
+  edge between two blocks.
 - `_BoundPositionDecomposition.owned_bounds()`: the per-axis `(lower, upper, last)` bounds
   of the same ownership test as `owned_mask`, for kernels that test each marker's position
   without a pass in Python (including out-of-range values and NaN on the last block).

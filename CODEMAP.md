@@ -34,6 +34,7 @@ src/mpiarray/
   _profiling.py         PROFILE_TAGS = ("mpiarray",)
   tests/unit/           pytest suite (serial and under mpiexec), mpi_scripts/, _mpi_jobs.py
 guides/                 Jupyter guides, rendered into the docs and run as tests
+tutorials/              Jupyter tutorials, run on one rank for the docs and as tests
 docs/                   Astro/Starlight site; hero.py draws docs/src/assets/hero.svg
 PETSC.md                design notes and status of the PETSc bridge
 rules/                  GitHub ruleset JSON for the devel and main branches
@@ -142,7 +143,8 @@ with `xp.mpi.mpi_buffer`, which stages device memory through the host unless
   has no petsc4py).
 - `_mpi_jobs.py` starts separate MPI jobs from a serial run: `test_examples.py` runs the
   first python block of `README.qmd` and `docs/src/content/docs/getting-started/quickstart.md`
-  on 1 and 2 ranks; `test_guides.py` runs every `guides/*.ipynb` on 1, 2 and 4 ranks;
+  on 1 and 2 ranks; `test_guides.py` runs every notebook of `guides/` and
+  `tutorials/` on 1, 2 and 4 ranks;
   `mpi_scripts/guide_claims.py` checks numbers quoted in the guides.
 - `guides/*.ipynb` are the user guides (decomposition, halo exchange, layouts, particles,
   PETSc, sparse, GPU, units, xarray, heat equation, ...). `make docs-notebooks` executes and
