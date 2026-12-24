@@ -52,6 +52,13 @@ def _offsets(counts: list[int]) -> list[int]:
     return np.concatenate([[0], np.cumsum(counts[:-1], dtype=np.int64)]).tolist()
 
 
+def _destination_order(host: np.ndarray) -> np.ndarray | None:
+    """Return the stable permutation of ``host`` by destination, or None if it is sorted."""
+    if host.size <= 1 or bool((host[1:] >= host[:-1]).all()):
+        return None
+    return np.argsort(host, kind="stable")
+
+
 def _exchange(
     comm: Any,
     arrays: tuple[Any, ...],
@@ -63,13 +70,16 @@ def _exchange(
     """Send the rows of ``arrays`` in ``order``, ``send_rows`` to each peer, one call per array.
 
     ``order`` already lives on the arrays' backend (a device permutation on CuPy),
-    so packing the send rows stays on the device.
+    or is None when the rows are already grouped by destination, so packing the
+    send rows stays on the device and copies nothing when they are sorted.
     """
     total = sum(receive_rows)
     received = []
     for array in arrays:
         row = math.prod(array.shape[1:])
-        send = xp.ascontiguousarray(array[order]).reshape(-1)
+        send = xp.ascontiguousarray(array if order is None else array[order]).reshape(
+            -1
+        )
         recv = xp.empty(total * row, dtype=array.dtype)
         send_counts = [n * row for n in send_rows]
         receive_counts = [n * row for n in receive_rows]
@@ -201,7 +211,7 @@ def migrate(
         order = xp.argsort(destinations, kind="stable")
     else:
         assert host is not None
-        order = np.argsort(host, kind="stable")
+        order = _destination_order(host)
     check_collective(comm, "migrate")
     if neighbours is not None:
         graph = None if problem else _neighbour_graph(comm, peers)
