@@ -5,11 +5,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - `migrate` skips the stable destination sort when the rows are already grouped by
   destination (and sends them as they are, without the extra copy the permutation needs).
-
 - Docs: a Tutorials section, with a tutorial on `CopyPlan` and on which rank owns a point on the
   edge between two blocks.
 - `_BoundPositionDecomposition.owned_bounds()`: the per-axis `(lower, upper, last)` bounds
@@ -25,6 +26,34 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `plasma_plots.geometry.plot_grid` and `plot_decomposition` draw a grid and the subdomains of
   a decomposition (one box per rank). New dependency: methodcard (the method cards of the grid
   and the decomposition).
+- `mpa.RedistributePlan(source, target, dtype)`: moves a rank's block (without halos) from one
+  layout to another again and again, as `DistributedArray.redistribute` does once. The parts
+  each rank sends and receives are found once and the send and receive buffers kept, so a call
+  is one pack, one `Alltoallv` and one unpack; `reverse()` gives the plan back. For the
+  transposes of a distributed FFT, which move a block to a pencil and back at every solve: on 4
+  ranks a 33 x 64 x 32 block of complex numbers moves in 0.28 ms.
+- `DistributedArray.use_storage(storage)`: moves an array's storage, halos included, into a
+  given array (e.g. a view into one buffer holding many arrays) and keeps it there; its halo
+  exchanges are made anew.
+- `mpa.IndexPlan`: moves elements between flat arrays on the ranks of a communicator, one row
+  per element (source rank, array and flat index; target rank, array and flat index), by a
+  gather, one `Alltoallv` and a scatter (`mode="set"` or `"add"`). Built without exchanging the
+  rows (one `alltoall` of counts checks that the ranks agree); the arrays are given to `execute`,
+  so one plan serves every field of the same layout. For schedules computed as index arrays,
+  such as the halos of an adaptive mesh stored in one flat array per rank.
+- `mpa.compute_halos()`, a context in which elementwise operations compute the halo cells too:
+  results are the operation applied to the inputs' halo cells, so arrays whose halos were up to
+  date stay up to date without another `update_halos`, and in-place operations go over the whole
+  storage at once. Only for halos filled from the neighbours, not for values waiting for
+  `accumulate_halos`.
+- A [Domain decomposition](https://max-models.github.io/mpiarray/guides/decomposition/) guide: how
+  the process grid, the cut points, the rank numbering, the neighbours and the halo cells are
+  decided, with figures drawn from `Layout` and an interactive explorer.
+- Opt-in [scope-profiler](https://github.com/max-models/scope-profiler) regions (named
+  `mpiarray.<operation>`, tag `mpiarray`) for halo exchanges, gathers, redistribution,
+  reductions, copy plans, particle migration, stencils and I/O. They are off unless the
+  application enables the tag, e.g. `sp.setup(enable_tags=["mpiarray"])` or
+  `SCOPE_PROFILER_ENABLE_TAGS=mpiarray`. scope-profiler (>=0.7.5) is a new dependency.
 
 ### Changed
 
@@ -36,7 +65,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   peers stay the same never reuse a graph from another collective creation; the ring/chain
   alternation on three ranks stays deadlock-free. `Create_dist_graph_adjacent` then runs only
   when a new neighbour set appears, not every step.
-
 - `migrate` packs and distributes rows on the device on CuPy: the destination
   permutation is computed there and the rows are gathered there, and only the
   per-rank counts go to the host (before, the destinations came to the host and
@@ -89,41 +117,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `IndexPlan(mode="add")` adds complex arrays on CuPy, whose `add.at` takes no complex arrays (the
   real and imaginary parts are added one after the other).
+
+## [0.2.1] - 2026-10-20
+
+### Fixed
+
 - The published requirement on cunumpy is `cunumpy>=0.6.3` instead of a git URL, which PyPI rejects
   ("Can't have direct dependency"), so 0.2.0 could not be uploaded. Development environments still
   take cunumpy from its `devel` branch through `[tool.uv.sources]`.
 
 ### Added
 
-- `mpa.RedistributePlan(source, target, dtype)`: moves a rank's block (without halos) from one
-  layout to another again and again, as `DistributedArray.redistribute` does once. The parts
-  each rank sends and receives are found once and the send and receive buffers kept, so a call
-  is one pack, one `Alltoallv` and one unpack; `reverse()` gives the plan back. For the
-  transposes of a distributed FFT, which move a block to a pencil and back at every solve: on 4
-  ranks a 33 x 64 x 32 block of complex numbers moves in 0.28 ms.
-- `DistributedArray.use_storage(storage)`: moves an array's storage, halos included, into a
-  given array (e.g. a view into one buffer holding many arrays) and keeps it there; its halo
-  exchanges are made anew.
-- `mpa.IndexPlan`: moves elements between flat arrays on the ranks of a communicator, one row
-  per element (source rank, array and flat index; target rank, array and flat index), by a
-  gather, one `Alltoallv` and a scatter (`mode="set"` or `"add"`). Built without exchanging the
-  rows (one `alltoall` of counts checks that the ranks agree); the arrays are given to `execute`,
-  so one plan serves every field of the same layout. For schedules computed as index arrays,
-  such as the halos of an adaptive mesh stored in one flat array per rank.
-- `mpa.compute_halos()`, a context in which elementwise operations compute the halo cells too:
-  results are the operation applied to the inputs' halo cells, so arrays whose halos were up to
-  date stay up to date without another `update_halos`, and in-place operations go over the whole
-  storage at once. Only for halos filled from the neighbours, not for values waiting for
-  `accumulate_halos`.
-
-- A [Domain decomposition](https://max-models.github.io/mpiarray/guides/decomposition/) guide: how
-  the process grid, the cut points, the rank numbering, the neighbours and the halo cells are
-  decided, with figures drawn from `Layout` and an interactive explorer.
-- Opt-in [scope-profiler](https://github.com/max-models/scope-profiler) regions (named
-  `mpiarray.<operation>`, tag `mpiarray`) for halo exchanges, gathers, redistribution,
-  reductions, copy plans, particle migration, stencils and I/O. They are off unless the
-  application enables the tag, e.g. `sp.setup(enable_tags=["mpiarray"])` or
-  `SCOPE_PROFILER_ENABLE_TAGS=mpiarray`. scope-profiler (>=0.7.5) is a new dependency.
 - `mpa.CopyPlan` and `mpa.copy_boxes`: copy boxes between arrays that live on different
   communicators, all made of ranks of one parent communicator, e.g. the patches of an adaptive
   mesh each on its own ranks. A target box may reach into the target's halo at its walls. The

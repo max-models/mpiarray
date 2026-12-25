@@ -5,7 +5,7 @@ requires = [ "setuptools", "wheel" ]
 
 [project]
 name = "mpiarray"
-version = "0.2.1"
+version = "0.3.0"
 description = "MPI domain decomposition and distributed NumPy/CuPy arrays with halo exchange."
 readme = "README.md"
 keywords = [ "array", "cupy", "domain decomposition", "halo exchange", "mpi", "numpy" ]
@@ -22,7 +22,7 @@ classifiers = [
 # only version ranges: PyPI rejects direct references (git URLs); devel takes the max-models
 # packages from their devel branches, see [tool.uv.sources]
 dependencies = [
-  "cunumpy>=0.6.3",
+  "cunumpy>=0.8.0",
   "maybempi>=0.1.2",
   "methodcard",
   "numpy",
