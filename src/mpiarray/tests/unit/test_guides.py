@@ -1,7 +1,7 @@
-"""Run every guide notebook as a script, serially and under MPI.
+"""Run every guide and tutorial notebook as a script, serially and under MPI.
 
-The docs build executes the notebooks on one rank only; here their code also
-runs on several ranks, where a collective call made by only some ranks would
+The docs build executes each notebook on one number of ranks; here their code
+runs on several, where a collective call made by only some ranks would
 hang (and fail the test with a timeout).
 """
 
@@ -14,7 +14,9 @@ import pytest
 from mpiarray.tests.unit._mpi_jobs import SERIAL_RUN, run_job
 
 REPO = Path(__file__).resolve().parents[4]
-NOTEBOOKS = sorted((REPO / "guides").glob("*.ipynb"))
+NOTEBOOKS = sorted(
+    path for name in ("guides", "tutorials") for path in (REPO / name).glob("*.ipynb")
+)
 
 pytestmark = pytest.mark.skipif(not SERIAL_RUN, reason="starts its own MPI jobs")
 
@@ -43,10 +45,12 @@ def test_every_guide_is_tested() -> None:
         "working_with_data",
         "units",
         "layouts",
+        "decomposition",
         "halo_exchange",
         "operations",
         "gpu",
         "petsc",
         "xarray",
         "index",
+        "copies_and_ownership",
     }

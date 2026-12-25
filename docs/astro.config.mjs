@@ -1,15 +1,25 @@
 // @ts-check
-// The shared max-models docs setup (@max-models/starlight-theme): served at
+// The shared max-models docs setup (@max-models/maxpages): served at
 // https://max-models.github.io/mpiarray/, with math, the API reference and a link check.
-import { defineDocs } from '@max-models/starlight-theme';
+import { defineDocs } from '@max-models/maxpages';
 
 export default defineDocs({
 	repo: 'mpiarray',
 	title: 'mpiarray',
 	description: 'MPI domain decomposition and distributed NumPy/CuPy arrays with halo exchange.',
 	pythonPackage: 'mpiarray',
+	// the method cards: a Numerics section with the overview (numerics/index.mdx) and one page per module
+	methodcard: {
+		pages: true,
+		index: false,
+		labels: {
+			'mpiarray.grid': 'Grid',
+			'mpiarray.domain_decomposition': 'Domain decomposition',
+		},
+	},
 	nav: [
 		{ label: 'Getting started', link: '/getting-started/installation/' },
+		{ label: 'Numerics', link: '/numerics/' },
 		{ label: 'Development', link: '/development/docs/' },
 		{ label: 'API', link: '/api/mpiarray/' },
 	],
@@ -26,6 +36,10 @@ export default defineDocs({
 			items: [{ autogenerate: { directory: 'guides' } }],
 		},
 		{
+			label: 'Tutorials',
+			items: [{ autogenerate: { directory: 'tutorials' } }],
+		},
+		{
 			label: 'Development',
 			items: [
 				{ label: 'Building the docs', slug: 'development/docs' },
@@ -33,14 +47,4 @@ export default defineDocs({
 			],
 		},
 	],
-	astro: {
-		redirects: {
-			'/tutorials/': '/guides/',
-			'/tutorials/distributed-arrays/': '/guides/distributed-arrays/',
-			'/tutorials/heat-equation/': '/guides/heat-equation/',
-			'/tutorials/particles/': '/guides/particles/',
-			'/tutorials/working-with-data/': '/guides/working-with-data/',
-			'/tutorials/units/': '/guides/units/',
-		},
-	},
 });

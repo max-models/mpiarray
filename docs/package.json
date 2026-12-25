@@ -7,22 +7,23 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "predev": "starlight-notebooks convert",
+    "predev": "starlight-notebooks convert && starlight-notebooks convert --source ../tutorials --mpi-ranks 1",
     "dev": "astro dev",
-    "prestart": "starlight-notebooks convert",
+    "prestart": "starlight-notebooks convert && starlight-notebooks convert --source ../tutorials --mpi-ranks 1",
     "start": "astro dev",
-    "prebuild": "starlight-notebooks execute && starlight-notebooks convert --strict",
+    "prebuild": "starlight-notebooks execute && starlight-notebooks convert --strict && npm run tutorials",
     "build": "astro build",
     "preview": "astro preview",
     "check:mdx": "starlight-check-mdx",
     "notebooks": "starlight-notebooks",
+    "tutorials": "starlight-notebooks execute --source ../tutorials --mpi-ranks 1 && starlight-notebooks convert --strict --source ../tutorials --mpi-ranks 1",
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.42.6",
-    "@max-models/starlight-theme": "github:max-models/starlight-theme#v0.4.0",
-    "astro": "^7.4.0",
-    "sharp": "^0.35.3"
+    "@astrojs/starlight": "^0.43.3",
+    "@max-models/maxpages": "github:max-models/maxpages#v0",
+    "astro": "^7.5.2",
+    "sharp": "^0.35.6"
   },
   "starlight-notebooks": {
     "source": "../guides",

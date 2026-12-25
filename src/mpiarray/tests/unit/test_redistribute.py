@@ -78,3 +78,35 @@ def test_rebalance_evens_out_the_work() -> None:
     before = MPI.COMM_WORLD.allgather(float(np.sum(xp.to_numpy(cost.local))))
     assert max(work) <= max(before)
     assert balanced.layout.bounds == Layout.weighted((n,), cost).bounds
+
+
+@pytest.mark.parametrize("source", LAYOUTS, ids=str)
+@pytest.mark.parametrize("target", LAYOUTS, ids=str)
+def test_a_plan_moves_blocks_as_redistribute_does_and_back(source, target) -> None:
+    data = np.arange(W * (W + 1), dtype=float).reshape(W, W + 1) * (1 + 2j)
+    a = mpa.array(data, layout=Layout(data.shape, **source))
+    plan = mpa.RedistributePlan(a.layout, Layout(data.shape, **target), complex)
+    for _ in range(2):  # the buffers are kept between calls
+        moved = plan.execute(a.local)
+        assert moved.shape == plan.target_shape
+        np.testing.assert_array_equal(
+            xp.to_numpy(moved), data[plan.target.global_slices()]
+        )
+    out = xp.zeros(plan.target_shape, dtype=complex)
+    assert plan.execute(a.local, out=out) is out
+    back = plan.reverse().execute(out)
+    np.testing.assert_array_equal(xp.to_numpy(back), xp.to_numpy(a.local))
+
+
+def test_a_plan_checks_its_layouts_and_blocks() -> None:
+    layout = Layout((W, 3))
+    with pytest.raises(ValueError, match="cannot redistribute shape"):
+        mpa.RedistributePlan(layout, Layout((W + 1, 3)))
+    if size > 1:
+        with pytest.raises(ValueError, match="another communicator"):
+            mpa.RedistributePlan(layout, Layout((W, 3), comm=MPI.COMM_SELF))
+    plan = mpa.RedistributePlan(layout, Layout((W, 3), split=1 if size <= 3 else 0))
+    with pytest.raises(ValueError, match="expected a block of shape"):
+        plan.execute(np.zeros((W + 1, 3)))
+    with pytest.raises(ValueError, match="expected out of shape"):
+        plan.execute(np.zeros(layout.local_shape), out=np.zeros((1, 1)))

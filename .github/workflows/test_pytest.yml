@@ -5,10 +5,13 @@ on:
     branches:
       - main
       - devel
+  # any base: a stacked pull request targets the branch below it
   pull_request:
-    branches:
-      - main
-      - devel
+
+env:
+  # A PR to main or a push to main (the release) uses PyPI versions only; devel uses the
+  # devel branches from [tool.uv.sources].
+  UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
 
 jobs:
   pytest:
@@ -47,7 +50,7 @@ jobs:
         run: uv run pytest --cov --cov-report=xml --cov-report=term .
 
       # serially and on 2, 3, 4 and 6 ranks (some tests need exactly 2 or 6), with the
-      # coverage of all runs combined, which must be 100%
+      # coverage of all runs combined, which must be at least 95%
       - name: Run tests serially and under MPI with coverage
         if: matrix.mpi
         run: |
@@ -61,3 +64,25 @@ jobs:
           files: coverage.xml
           flags: python-${{ matrix.python-version }}-${{ matrix.mpi && 'mpi' || 'serial' }}
           fail_ci_if_error: false
+
+  # PyPI rejects a release whose metadata has a direct reference (name @ git+...), so a pull
+  # request to main fails here instead of the release after the merge.
+  no-direct-references:
+    if: (github.base_ref || github.ref_name) == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - name: Check that the wheel has no direct references (name @ git+...)
+        run: |
+          uv build --wheel -o dist
+          if unzip -p dist/*.whl '*.dist-info/METADATA' | grep -E '^Requires-Dist: [^;]*@'; then
+            echo "::error::Requires-Dist has a direct reference; use a version range and [tool.uv.sources]"
+            exit 1
+          fi

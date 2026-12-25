@@ -479,7 +479,9 @@ def test_array_operands_broadcast_like_numpy_on_the_global_shape(operand_shape) 
     difference = b - a  # ndarray - DistributedArray defers to __array_ufunc__
     assert isinstance(difference, DistributedArray)
     np.testing.assert_allclose(difference.to_numpy(), operand - data)
-    np.testing.assert_allclose(np.multiply(a, b).to_numpy(), data * operand)
+    product = np.multiply(a, b)
+    assert isinstance(product, DistributedArray)
+    np.testing.assert_allclose(product.to_numpy(), data * operand)
     a += b
     np.testing.assert_allclose(a.to_numpy(), data + operand)
 
@@ -801,6 +803,23 @@ loaded = mpa.load(path, split=1)
 moved = updated.redistribute(mpa.Layout(updated.shape, split=2))
 ids = xp.arange(6) + 10 * comm.rank
 (migrated,) = mpa.migrate(ids % comm.size, ids)
+# one rank has no rows and sends nothing: it still takes part in the collective
+if comm.rank == 0:
+    uneven_dest = xp.asarray([1, 1])
+    uneven_values = xp.asarray([3.0, 4.0])
+else:
+    uneven_dest = xp.zeros(0, dtype=int)
+    uneven_values = xp.zeros(0)
+(uneven,) = mpa.migrate(uneven_dest, uneven_values)
+ring = (np.array([0, 1]), np.zeros(2, dtype=int), np.zeros(2, dtype=int),
+        np.array([1, 0]), np.zeros(2, dtype=int), np.zeros(2, dtype=int))
+plan = mpa.IndexPlan(*ring)
+planned = xp.full(2, float(comm.rank))
+plan.execute([planned], [planned])
+# an array with no halo cells and a zero-length exchange still has its collectives
+no_halo = mpa.zeros((4,), split=0, halo=0)
+no_halo.update_halos()
+no_halo.accumulate_halos()
 overlapped = mpa.array(xp.asarray(data), split=(0, 1), halo=(1, 1, 0), periodic=True)
 overlapped.update_halos(wait=False).wait()
 overlapped.update_halos(wait=False).wait()  # the kept staging buffers again
@@ -825,6 +844,9 @@ np.savez(
     variance=np.asarray(updated.var()),
     moved=xp.to_numpy(moved.gather()),
     migrated=xp.to_numpy(xp.sort(migrated)),
+    uneven=xp.to_numpy(uneven),
+    planned=xp.to_numpy(planned),
+    no_halo=xp.to_numpy(no_halo.local_with_halos),
     overlapped=xp.to_numpy(overlapped.local_with_halos),
     argmax=xp.to_numpy(spread[0].gather()),
     cumsum=xp.to_numpy(spread[1].gather()),
@@ -863,3 +885,133 @@ def test_host_staged_communication_matches_direct(tmp_path) -> None:
         for key in expected.files:
             if key != "backend":
                 np.testing.assert_array_equal(actual[key], expected[key], err_msg=key)
+
+
+def test_views_of_the_storage_do_not_change_the_operands() -> None:
+    a = mpa.ones((W, 3), halo=1)
+    a.local_with_halos[...] = 5.0
+    results = cast(
+        "tuple[DistributedArray, ...]", (np.real(a), +a, np.where(a > 0, a, 0.0))
+    )
+    for result in results:
+        assert not np.shares_memory(
+            _np(result.local_with_halos), _np(a.local_with_halos)
+        )
+        assert not _np(result.local_with_halos)[_halo_mask(a)].any()
+    np.testing.assert_array_equal(_np(a.local_with_halos), 5.0)
+
+
+def test_floating_point_errors_raise_only_from_the_blocks() -> None:
+    a = mpa.ones((W, 3), halo=1)
+    with np.errstate(all="raise"):
+        np.testing.assert_array_equal(_np((1 / a).local), 1.0)
+        b = a.copy()
+        b[0, 0] = 0.0
+        if b.layout.owner((0, 0)) == b.layout.rank:  # elementwise: no communication
+            with pytest.raises(FloatingPointError):
+                _ = 1 / b
+        else:
+            _ = 1 / b
+        quotient, remainder = cast(
+            "tuple[DistributedArray, DistributedArray]", np.divmod(a, 2.0)
+        )
+        assert not _np(quotient.local_with_halos)[_halo_mask(a)].any()
+        np.testing.assert_array_equal(_np(remainder.local), 1.0)
+
+
+@pytest.mark.parametrize(
+    "value", [True, np.True_, 3, np.int32(3), 2.5, np.float32(2.5), 1 + 2j, 10**30]
+)
+def test_allreduce_keeps_the_type_of_the_value(value) -> None:
+    from mpiarray.distributed_array import _allreduce_scalar
+
+    result = _allreduce_scalar(comm, value, MPI.SUM if value is not True else MPI.LAND)
+    assert type(result) is type(value)
+    if not isinstance(value, bool | np.bool_):
+        assert result == value * size
+
+
+def test_allreduce_of_booleans_takes_min_and_max_as_and_and_or() -> None:
+    from mpiarray.distributed_array import _allreduce_scalar
+
+    mine = bool(rank == 0)
+    assert _allreduce_scalar(comm, mine, MPI.MIN) is (size == 1)
+    assert _allreduce_scalar(comm, mine, MPI.MAX) is True
+    assert _allreduce_scalar(comm, np.float16(1.0), MPI.SUM) == size
+
+
+@pytest.mark.parametrize(
+    ("shape", "halo"),
+    [((W, 5, 4), (1, 1, 1)), ((W, 6), (2, 1)), ((W, 6), (0, 2)), ((W, 6), (1, 0))],
+)
+@pytest.mark.parametrize("slab_min_size", [0, 10**9])
+def test_in_place_operations_keep_every_halo_cell(
+    shape, halo, slab_min_size, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "mpiarray.distributed_array._SLAB_MIN_SIZE", slab_min_size
+    )  # the slab path and the block path
+    rng = np.random.default_rng(5)
+    a = mpa.array(rng.normal(size=shape), halo=halo)
+    b = mpa.array(rng.normal(size=shape), halo=halo)
+    expected = _np(a.local) + 2 * _np(b.local)
+    halos = rng.normal(size=a.layout.storage_shape)
+    mask = _halo_mask(a)
+    storage = _np(a.local_with_halos).copy()
+    storage[mask] = halos[mask]
+    a.local_with_halos[...] = xp.asarray(storage)
+    a += b
+    np.add(a, b, out=a)  # ty: ignore[no-matching-overload]
+    np.testing.assert_allclose(_np(a.local), expected)
+    np.testing.assert_array_equal(_np(a.local_with_halos)[mask], halos[mask])
+    quotient, remainder = mpa.zeros_like(a), mpa.zeros_like(a)
+    quotient.local_with_halos[...] = 7.0
+    np.divmod(a, 3.0, out=(quotient, remainder))  # ty: ignore[no-matching-overload]
+    assert (_np(quotient.local_with_halos)[mask] == 7.0).all()
+    np.testing.assert_array_equal(_np(quotient.local), np.floor(_np(a.local) / 3.0))
+
+
+def test_compute_halos_keeps_filled_halos_up_to_date() -> None:
+    rng = np.random.default_rng(9)
+    shape = (W, 6, 5)
+    a = mpa.array(rng.normal(size=shape), halo=1, periodic=True, split=(0, 1))
+    b = mpa.array(rng.normal(size=shape) + 3, halo=1, periodic=True, split=(0, 1))
+    a.update_halos()
+    b.update_halos()
+    with mpa.compute_halos():
+        c = a * b + 1.0
+        c /= b
+        d = cast("DistributedArray", np.sqrt(np.abs(c)))
+    for result in (c, d):
+        reference = result.copy()
+        reference.update_halos()
+        np.testing.assert_allclose(
+            _np(result.local_with_halos), _np(reference.local_with_halos)
+        )
+    e = a * b  # outside the context the halos are zero again
+    assert not _np(e.local_with_halos)[_halo_mask(e)].any()
+
+
+def test_use_storage_moves_the_values_and_the_halo_exchanges() -> None:
+    a = mpa.zeros((6, 4), halo=1)
+    a.local[...] = 1.0 + a.layout.rank
+    a.update_halos()  # its exchanges now point into the old storage
+    shape = a.local_with_halos.shape
+    buffer = xp.zeros(int(np.prod(shape)) + 3)
+    view = buffer[3:].reshape(shape)
+    a.use_storage(view)
+    assert a.local_with_halos is view
+    np.testing.assert_array_equal(xp.to_numpy(a.local), 1.0 + a.layout.rank)
+    a.local[...] = 10.0 * (1 + a.layout.rank)
+    a.update_halos()
+    np.testing.assert_array_equal(xp.to_numpy(buffer[3:]), xp.to_numpy(view.ravel()))
+    expected = mpa.zeros((6, 4), halo=1)
+    expected.local[...] = 10.0 * (1 + expected.layout.rank)
+    expected.update_halos()
+    np.testing.assert_array_equal(
+        xp.to_numpy(a.local_with_halos), xp.to_numpy(expected.local_with_halos)
+    )
+    with pytest.raises(ValueError, match="storage shape"):
+        a.use_storage(xp.zeros(3))
+    with pytest.raises(ValueError, match="dtype"):
+        a.use_storage(xp.zeros(shape, dtype=np.float32))

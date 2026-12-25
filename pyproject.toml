@@ -5,11 +5,10 @@ requires = [ "setuptools", "wheel" ]
 
 [project]
 name = "mpiarray"
-version = "0.2.1"
+version = "0.3.0"
 description = "MPI domain decomposition and distributed NumPy/CuPy arrays with halo exchange."
 readme = "README.md"
 keywords = [ "array", "cupy", "domain decomposition", "halo exchange", "mpi", "numpy" ]
-license = { file = "LICENSE.txt" }
 authors = [ { name = "Max" } ]
 requires-python = ">=3.10"
 classifiers = [
@@ -20,12 +19,14 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
 ]
-# PyPI rejects direct references (git URLs), so the published requirement is a version range; the
-# development environment (uv sync) takes cunumpy from its devel branch, see [tool.uv.sources]
+# only version ranges: PyPI rejects direct references (git URLs); devel takes the max-models
+# packages from their devel branches, see [tool.uv.sources]
 dependencies = [
-  "cunumpy>=0.6.3",
+  "cunumpy>=0.8.0",
   "maybempi>=0.1.2",
+  "methodcard",
   "numpy",
+  "scope-profiler>=0.7.5",
 ]
 
 optional-dependencies.dev = [
@@ -57,8 +58,11 @@ optional-dependencies.units = [ "astropy" ]
 optional-dependencies.xarray = [ "xarray" ]
 # PETSc interoperability (mpiarray.petsc): DMDAs with a layout's decomposition
 # matplotlib and nbformat: the guides are also run as tests, under MPI
-optional-dependencies.test = [ "astropy", "h5py", "matplotlib", "nbformat>=5.10", "pytest", "pytest-cov", "xarray" ]
+optional-dependencies.test = [ "astropy", "h5py", "matplotlib", "methodcard[symbolic]", "nbformat>=5.10", "pytest", "pytest-cov", "xarray" ]
 urls."Source" = "https://github.com/max-models/mpiarray"
+
+[project.entry-points."scope_profiler.opt_in_tags"]
+mpiarray = "mpiarray"
 
 [tool.setuptools.packages.find]
 where = [ "src" ]
@@ -114,8 +118,14 @@ python-version = "3.10"
 include = [ "src" ]
 
 [tool.ty.analysis]
-# CuPy and petsc4py are optional and not installed in CI
+# CuPy, petsc4py and PyVista are optional and not installed in CI
 allowed-unresolved-imports = [ "cupy", "petsc4py" ]
 
+# PRs to devel test against the devel branches of the max-models packages (pinned in
+# uv.lock); PRs to main and the release use PyPI only (CI sets UV_NO_SOURCES).
 [tool.uv.sources]
-cunumpy = { git = "https://github.com/max-models/cunumpy.git", branch = "devel" }
+methodcard = { git = "https://github.com/max-models/methodcard", branch = "devel" }
+cunumpy = { git = "https://github.com/max-models/cunumpy", branch = "devel" }
+maybempi = { git = "https://github.com/max-models/maybempi", branch = "devel" }
+plasma-plots = { git = "https://github.com/max-models/plasma-plots", branch = "devel" }
+scope-profiler = { git = "https://github.com/max-models/scope-profiler", branch = "devel" }

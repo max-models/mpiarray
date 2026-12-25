@@ -2,7 +2,7 @@ name: Docs
 
 # The Astro + Starlight site in docs/: hand-written pages, the executed notebooks and the API
 # reference. Built on every push and pull request with the shared workflow of
-# max-models/starlight-theme; deployed to GitHub Pages from devel.
+# max-models/maxpages; deployed to GitHub Pages from devel.
 # The guides run on 4 ranks (docs/package.json), so their plots show the rank boundaries;
 # hence MPI and the mpi extra.
 
@@ -24,10 +24,13 @@ concurrency:
 
 jobs:
   docs:
-    uses: max-models/starlight-theme/.github/workflows/docs.yml@v0.4.0
+    uses: max-models/maxpages/.github/workflows/docs.yml@v0
     with:
       apt-packages: "libopenmpi-dev openmpi-bin"
       extras: "docs mpi"
+      # the notebooks of tutorials/, a second folder the shared steps do not know, on one rank
+      # (a release from before the folder existed has none)
+      pre-build: if [ -d tutorials ]; then npm --prefix docs run tutorials; fi
       smoke-paths: |
         getting-started/installation/index.html
         guides/distributed-arrays/index.html
@@ -35,8 +38,11 @@ jobs:
         api/mpiarray/distributed_array/index.html
         api/mpiarray/layout/index.html
         guides/layouts/index.html
+        guides/decomposition/index.html
         api/mpiarray/io/index.html
         guides/heat-equation/index.html
         guides/particles/index.html
         guides/working-with-data/index.html
         guides/units/index.html
+        tutorials/index.html
+        tutorials/copies-and-ownership/index.html

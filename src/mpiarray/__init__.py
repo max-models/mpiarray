@@ -1,23 +1,30 @@
 """Distributed NumPy/CuPy arrays over MPI, with halo exchange.
 
-::
+```python
+import mpiarray as mpa
 
-    import mpiarray as mpa
-
-    a = mpa.array([1, 2, 3, 4])   # under mpiexec -n 2: [1, 2] on rank 0, [3, 4] on rank 1
-    b = mpa.zeros((64, 48), halo=1, periodic=(True, False))
-    total = (2 * a).sum()          # collective: the same value on every rank
+a = mpa.array([1, 2, 3, 4])   # under mpiexec -n 2: [1, 2] on rank 0, [3, 4] on rank 1
+b = mpa.zeros((64, 48), halo=1, periodic=(True, False))
+total = (2 * a).sum()          # collective: the same value on every rank
+```
 
 The creation functions (`array`, `zeros`, `arange`, `fromfunction`, ...)
 split the array along ``split`` (default: the first axis) over the ranks of
 ``comm`` (default: ``MPI.COMM_WORLD``). Without an MPI launcher, mpiarray runs
 serially on maybempi's stand-in for mpi4py, as one rank holding everything.
-Arrays come from cunumpy, so the same code runs on NumPy or CuPy; on the CuPy
-backend call ``xp.mpi.mpi_is_cuda_aware(comm)`` or
-``xp.mpi.set_mpi_cuda_aware(...)`` once at startup.
+Arrays come from cunumpy, so the same code runs on NumPy or CuPy. Device
+buffers are passed straight to MPI when the MPI library reports CUDA support
+(Open MPI ``MPIX_Query_cuda_support``, MPICH ``MPICH_GPU_SUPPORT_ENABLED``):
+cunumpy detects it on the first device buffer; an unknown library, or
+``xp.mpi.set_mpi_cuda_aware(False)``, stages them through the host.
 """
 
+from importlib.metadata import PackageNotFoundError, version
+
+import scope_profiler as sp
+
 from mpiarray._mpi import default_comm
+from mpiarray._profiling import PROFILE_TAGS
 from mpiarray.copy import CopyPlan, copy_boxes
 from mpiarray.creation import (
     arange,
@@ -35,13 +42,15 @@ from mpiarray.creation import (
     zeros,
     zeros_like,
 )
-from mpiarray.distributed_array import DistributedArray, HaloUpdate
+from mpiarray.distributed_array import DistributedArray, HaloUpdate, compute_halos
+from mpiarray.index_plan import IndexPlan
 from mpiarray.io import load, load_hdf5, save, save_hdf5
 from mpiarray.layout import Layout, block_numbering, chunk_bounds, process_grid
 
 # petsc4py is imported only when a PETSc function is called
 from mpiarray.petsc import copy_from_petsc, copy_to_petsc, from_petsc, petsc_numbering
 from mpiarray.points import migrate
+from mpiarray.redistribute import RedistributePlan
 from mpiarray.sparse import StencilOperator
 from mpiarray.ufuncs import (
     arccos,
@@ -116,12 +125,20 @@ from mpiarray.ufuncs import (
 # xarray is imported only when a function here needs it
 from mpiarray.xarray import to_xarray
 
-__version__ = "0.1.0"
+# mpiarray's profiling regions (tagged "mpiarray") stay off unless the application
+# enables the tag
+sp.register_opt_in_tag(*PROFILE_TAGS)
+
+try:
+    __version__ = version("mpiarray")
+except PackageNotFoundError:  # not installed, e.g. run from a source tree
+    __version__ = "0.0.0+unknown"
 
 __all__ = [
     "CopyPlan",
     "DistributedArray",
     "HaloUpdate",
+    "IndexPlan",
     "Layout",
     "StencilOperator",
     "__version__",
@@ -142,6 +159,7 @@ __all__ = [
     "cbrt",
     "ceil",
     "chunk_bounds",
+    "compute_halos",
     "conj",
     "conjugate",
     "copy_boxes",
@@ -193,6 +211,7 @@ __all__ = [
     "logical_xor",
     "maximum",
     "migrate",
+    "RedistributePlan",
     "minimum",
     "mod",
     "nextafter",
