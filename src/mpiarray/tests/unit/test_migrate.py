@@ -214,3 +214,28 @@ def test_device_migrate_stays_on_the_device() -> None:
         env={"CUNUMPY_BACKEND": "cupy", "CUNUMPY_FAKE_CUPY": "1"},
     )
     assert "DEVICE_MIGRATE_OK" in output, output
+
+
+def test_graphs_of_several_neighbour_sets_are_kept(monkeypatch) -> None:
+    """Alternating two neighbour sets creates each graph once, not every call."""
+    if size < 2:
+        pytest.skip("needs a second rank")
+    from mpiarray import points
+
+    duplicate = comm.Dup()
+    calls: list[tuple[int, ...]] = []
+    original = points._create_neighbour_graph
+
+    def recording(comm_: object, neighbours: tuple[int, ...]) -> object:
+        calls.append(neighbours)
+        return original(comm_, neighbours)
+
+    monkeypatch.setattr(points, "_create_neighbour_graph", recording)
+    ids = np.arange(3)
+    destinations = np.full(3, rank)
+    for neighbours in ((rank,), tuple(range(size)), (rank,), tuple(range(size))):
+        (got,) = mpa.migrate(
+            destinations, ids, comm=duplicate, neighbours=list(neighbours)
+        )
+        np.testing.assert_array_equal(xp.to_numpy(got), ids)
+    assert len(calls) == 2
