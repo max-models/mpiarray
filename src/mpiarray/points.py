@@ -267,6 +267,7 @@ def migrate(
         )
         if not same_generation:
             graph, generation = _create_neighbour_graph(comm, peers)
+        assert graph is not None
         if flags[0] == 0:
             send = _host_counts(index, len(peers), device)
             receive = np.zeros(len(peers), dtype=np.int64)
