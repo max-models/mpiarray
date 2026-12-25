@@ -7,6 +7,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `migrate` skips the stable destination sort when the rows are already grouped by
+  destination (and sends them as they are, without the extra copy the permutation needs).
+
 - Docs: a Tutorials section, with a tutorial on `CopyPlan` and on which rank owns a point on the
   edge between two blocks.
 - `_BoundPositionDecomposition.owned_bounds()`: the per-axis `(lower, upper, last)` bounds

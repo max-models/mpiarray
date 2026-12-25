@@ -55,6 +55,17 @@ def test_empty_and_bad_inputs() -> None:
         mpa.migrate(np.zeros(0, dtype=int), np.zeros(0), neighbours=[1.0])
 
 
+def test_destination_order_is_none_when_rows_are_sorted():
+    from mpiarray import points
+
+    host = np.array([0, 0, 1, 1, 2])
+    assert points._destination_order(host) is None
+    assert points._destination_order(host[:1]) is None
+    unsorted = np.array([2, 0, 1, 0])
+    order = points._destination_order(unsorted)
+    assert order is not None and order.tolist() == [1, 3, 2, 0]
+
+
 def _ring(rank_: int) -> list[int]:
     """The two neighbours of a rank on a periodic ring of all ranks."""
     return [(rank_ - 1) % size, (rank_ + 1) % size]
