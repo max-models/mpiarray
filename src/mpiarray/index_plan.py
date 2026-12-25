@@ -399,27 +399,35 @@ class IndexPlan:
     def _check_and_graph(self, problem: str | None) -> Any:
         """Raise together on an input error, and return the graph if needed.
 
-        The graph is shared with `mpiarray.migrate` (one current graph per
-        communicator); a rank without the graph for its peers makes every rank
-        build theirs again, so no rank waits on two different creations. One
-        ``Allreduce`` checks the input error on every rank and the graph state
-        in the same call, also on the all-rank path.
+        The graphs are shared with `mpiarray.migrate` (one per neighbour set on each
+        communicator); a rank without the current graph, or with a graph from another
+        creation, makes every rank build theirs again, so no rank waits on two
+        different creations. One ``Allreduce`` checks the input error on every rank
+        and the graph state and generation in the same call, also on the all-rank
+        path.
         """
-        graph = (
+        cached = (
             _neighbour_graph(self._comm, self._peers) if self._use_neighbours else None
         )
+        graph, generation = cached if cached is not None else (None, 0)
         flag = np.array(
             [
                 1 if self._use_neighbours and graph is None else 0,
                 1 if problem is not None else 0,
+                generation,
+                generation * generation,
             ],
-            np.int32,
+            np.int64,
         )
-        self._comm.Allreduce(MPI.IN_PLACE, flag, op=MPI.MAX)
+        self._comm.Allreduce(MPI.IN_PLACE, flag, op=MPI.SUM)
         if flag[1]:
             raise ValueError(problem or "index plan: an input error on another rank")
-        if self._use_neighbours and (flag[0] or graph is None):
-            graph = _create_neighbour_graph(self._comm, self._peers)
+        size = self._comm.Get_size()
+        same_generation = flag[0] == 0 and size * int(flag[3]) == int(flag[2]) * int(
+            flag[2]
+        )
+        if self._use_neighbours and not same_generation:
+            graph, generation = _create_neighbour_graph(self._comm, self._peers)
         return graph
 
     @sp.profile("mpiarray.IndexPlan.execute", tags=PROFILE_TAGS)

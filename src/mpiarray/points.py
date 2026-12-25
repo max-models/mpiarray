@@ -22,32 +22,39 @@ from mpiarray._mpi import MPI, Comm, check_collective, default_comm
 from mpiarray._profiling import PROFILE_TAGS
 
 # The graph communicators of each communicator, by its symmetric neighbour tuple:
-# id(communicator) -> (communicator, {neighbours: graph}). Keeping one graph per
-# neighbour set lets a step that alternates e.g. a halo exchange and a sparse
-# migration reuse both graphs instead of freeing and recreating one every call.
-# All ranks create together (see `migrate`), so cached graphs stay consistent.
-_GRAPHS: dict[int, tuple[Any, dict[tuple[int, ...], Any]]] = {}
+# id(communicator) -> (communicator, {neighbours: (graph, generation)}). Keeping one
+# graph per neighbour set lets a step that alternates e.g. a halo exchange and a sparse
+# migration reuse both graphs instead of freeing and recreating one every call. A
+# generation is assigned by the collective creation, and all ranks check that they
+# have the same generation, so changing one rank's neighbours rebuilds the graphs
+# together rather than mixing topologies. The generation counters stay equal on every
+# rank because every rank creates whenever any rank's graph is missing or stale.
+_GRAPHS: dict[int, tuple[Any, dict[tuple[int, ...], tuple[Any, int]]]] = {}
+_GENERATIONS: dict[int, tuple[Any, int]] = {}
 
 
-def _neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> Any:
-    """Return the graph communicator of ``comm`` for ``neighbours``, if cached."""
+def _neighbour_graph(comm: Comm, neighbours: tuple[int, ...]) -> tuple[Any, int] | None:
+    """Return the cached graph and generation of ``comm`` for ``neighbours``, if any."""
     cached = _GRAPHS.get(id(comm))
     if cached is None or cached[0] is not comm:
         return None
     return cached[1].get(neighbours)
 
 
-def _create_neighbour_graph(comm: Any, neighbours: tuple[int, ...]) -> Any:
+def _create_neighbour_graph(comm: Any, neighbours: tuple[int, ...]) -> tuple[Any, int]:
     """Create the graph communicator of ``neighbours``; collective on ``comm``."""
     graph = comm.Create_dist_graph_adjacent(
         list(neighbours), list(neighbours), reorder=False
     )
+    current = _GENERATIONS.get(id(comm))
+    generation = 1 if current is None else current[1] + 1
+    _GENERATIONS[id(comm)] = (comm, generation)
     cached = _GRAPHS.get(id(comm))
     if cached is None or cached[0] is not comm:
-        _GRAPHS[id(comm)] = (comm, {neighbours: graph})
+        _GRAPHS[id(comm)] = (comm, {neighbours: (graph, generation)})
     else:
-        cached[1][neighbours] = graph
-    return graph
+        cached[1][neighbours] = (graph, generation)
+    return graph, generation
 
 
 def _offsets(counts: list[int]) -> list[int]:
@@ -217,7 +224,8 @@ def migrate(
         order = _destination_order(host)
     check_collective(comm, "migrate")
     if neighbours is not None:
-        graph = None if problem else _neighbour_graph(comm, peers)
+        cached = None if problem else _neighbour_graph(comm, peers)
+        graph, generation = cached if cached is not None else (None, 0)
         if device:
             ranks = xp.asarray(peers, dtype=xp.int64)
             if problem is None:
@@ -235,25 +243,31 @@ def migrate(
             else:
                 index = None
                 inside = True
-        # one reduction decides all three: a row goes beyond the neighbours
+        # one reduction decides all four: a row goes beyond the neighbours
         # somewhere, a rank has no graph for its neighbours yet (all ranks then
-        # create theirs together, as creating one is collective), and a rank found
-        # an input error (all ranks then raise, instead of the others hanging)
+        # create theirs together, as creating one is collective), a rank found an
+        # input error (all ranks then raise instead of the others hanging), and
+        # whether every rank's cached graph came from the same creation (the sum of
+        # generations and their squares equal only when all generations match)
         flags = np.array(
             [
                 0 if inside else 1,
                 1 if graph is None else 0,
                 0 if problem is None else 1,
+                generation,
+                generation * generation,
             ],
-            np.int32,
+            np.int64,
         )
-        comm.Allreduce(MPI.IN_PLACE, flags, op=MPI.MAX)
+        comm.Allreduce(MPI.IN_PLACE, flags, op=MPI.SUM)
         if flags[2]:
             raise ValueError(problem or "migrate: an input error on another rank")
-        far = flags[:1]
-        if flags[1] or graph is None:
-            graph = _create_neighbour_graph(comm, peers)
-        if not far[0]:
+        same_generation = flags[1] == 0 and size * int(flags[4]) == int(flags[3]) * int(
+            flags[3]
+        )
+        if not same_generation:
+            graph, generation = _create_neighbour_graph(comm, peers)
+        if flags[0] == 0:
             send = _host_counts(index, len(peers), device)
             receive = np.zeros(len(peers), dtype=np.int64)
             graph.Neighbor_alltoall(send, receive)

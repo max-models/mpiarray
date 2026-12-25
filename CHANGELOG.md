@@ -30,9 +30,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Neighbour graph communicators are cached per neighbour set on each communicator (one graph
   per communicator before), so alternating, say, a sparse `migrate` and a halo exchange with
-  different peers reuses both graphs instead of freeing and recreating one every call. The
-  `Create_dist_graph_adjacent` collective and the flags reduction that detects a changed
-  neighbour set therefore run only when a new set first appears, not every step.
+  different peers reuses both graphs instead of freeing and recreating one every call. A
+  generation stamp on each cached graph makes the flags `Allreduce` detect when only some
+  ranks changed their neighbours and rebuild on every rank together, so ranks whose local
+  peers stay the same never reuse a graph from another collective creation; the ring/chain
+  alternation on three ranks stays deadlock-free. `Create_dist_graph_adjacent` then runs only
+  when a new neighbour set appears, not every step.
 
 - `migrate` packs and distributes rows on the device on CuPy: the destination
   permutation is computed there and the rows are gathered there, and only the
