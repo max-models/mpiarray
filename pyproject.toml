@@ -109,6 +109,9 @@ patch = [ "subprocess" ]
 
 [tool.coverage.report]
 show_missing = true
+# of the serial and MPI runs together (`make coverage`); a serial run alone reaches about
+# 85% and passes --cov-fail-under=0
+fail_under = 95
 
 [tool.ty.environment]
 python = ".venv"

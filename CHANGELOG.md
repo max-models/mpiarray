@@ -5,6 +5,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: the figures of the decomposition and layouts guides have one column of panels, to be
+  read on a phone.
+
+### Fixed
+
+- Docs: the decomposition guide names the automatic process grid of 12 ranks, 3 × 4 (it said
+  4 × 3).
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

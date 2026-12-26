@@ -17,8 +17,8 @@ install:  ## uv sync with the dev extra, and the pre-commit hooks
 	uv sync --extra dev
 	uv run pre-commit install
 
-test:  ## pytest with coverage
-	uv run pytest --cov .
+test:  ## pytest with coverage (serial, so without the 95% of `make coverage`)
+	uv run pytest --cov --cov-fail-under=0 .
 
 coverage:  ## coverage of the serial and the MPI runs combined, which must be at least 95% (needs mpiexec)
 	rm -f .coverage .coverage.*
@@ -27,7 +27,7 @@ coverage:  ## coverage of the serial and the MPI runs combined, which must be at
 		$(MPIEXEC) -n $$n .venv/bin/python -m coverage run -m pytest -q -p no:cacheprovider || exit 1; \
 	done
 	.venv/bin/python -m coverage combine -q
-	.venv/bin/python -m coverage report --fail-under=95
+	.venv/bin/python -m coverage report
 
 lint:  ## the pre-commit hooks on every file, pyright and ty, as in CI
 	uvx pre-commit run --all-files
