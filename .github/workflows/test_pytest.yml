@@ -1,5 +1,8 @@
 name: Test Pytest
 
+# A pull request into devel and a push to devel test the newest Python with MPI and the oldest without;
+# a pull request into main and the nightly run of devel every Python both ways, with coverage.
+
 on:
   push:
     branches:
@@ -7,6 +10,16 @@ on:
       - devel
   # any base: a stacked pull request targets the branch below it
   pull_request:
+  schedule:
+    - cron: "59 1 * * *" # does nothing if devel did not change
+  workflow_dispatch: # everything, on any branch
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   # A PR to main or a push to main (the release) uses PyPI versions only; devel uses the
@@ -14,15 +27,22 @@ env:
   UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
 
 jobs:
+  plan:
+    permissions:
+      actions: read
+      contents: read
+    uses: max-models/template-python/.github/workflows/shared_plan.yml@devel
+
   pytest:
+    needs: plan
+    if: needs.plan.outputs.level != 'none'
     name: pytest (Python ${{ matrix.python-version }}, ${{ matrix.mpi && 'with' || 'without' }} mpi4py)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
         # without mpi4py, mpiarray runs on maybempi's serial stand-in for mpi4py.MPI
-        mpi: [false, true]
+        include: ${{ fromJSON(needs.plan.outputs.level == 'light' && '[{"python-version":"3.10", "mpi":false}, {"python-version":"3.13", "mpi":true}]' || '[{"python-version":"3.10", "mpi":false}, {"python-version":"3.10", "mpi":true}, {"python-version":"3.11", "mpi":false}, {"python-version":"3.11", "mpi":true}, {"python-version":"3.12", "mpi":false}, {"python-version":"3.12", "mpi":true}, {"python-version":"3.13", "mpi":false}, {"python-version":"3.13", "mpi":true}]') }}
 
     steps:
       - name: Checkout code
@@ -90,16 +110,27 @@ jobs:
   # The one check that a PR into devel requires: it fails unless every job above passed.
   tests-ok:
     if: always()
-    needs: [pytest, no-direct-references]
+    needs: [plan, pytest, no-direct-references]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Check that every job passed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          MAY_SKIP: "no-direct-references"
+          MAY_SKIP: no-direct-references ${{ needs.plan.outputs.level == 'none' && 'pytest' || '' }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e --arg skip "$MAY_SKIP" 'all(to_entries[];
             .value.result == "success"
             or (.value.result == "skipped" and (.key | IN($skip | split(" ")[]))))' > /dev/null
+
+  # An issue when the full tests of devel fail, closed when they pass again.
+  report:
+    if: always() && github.event_name != 'pull_request' && !contains(fromJSON('["light", "none"]'), needs.plan.outputs.level)
+    needs: [plan, pytest, no-direct-references]
+    permissions:
+      actions: read
+      issues: write
+    uses: max-models/template-python/.github/workflows/shared_failure_issue.yml@devel
+    with:
+      results: ${{ toJSON(needs) }}
