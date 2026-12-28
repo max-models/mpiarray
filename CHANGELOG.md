@@ -7,6 +7,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- CI: a pull request into `devel` tests Python 3.13 with MPI and 3.10 without. Every Python runs both
+  ways every night on `devel` and on pull requests into `main`. A failure of the nightly run opens an
+  issue.
 - Docs: the figures of the decomposition and layouts guides have one column of panels, to be
   read on a phone.
 
